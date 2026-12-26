@@ -4001,3 +4001,94 @@ describe('UNIT — piano rate: quota non attribuita con due subentri e rate dist
     assert.ok(Math.abs(piano.rate.reduce((a, r) => a + r.importoTotale, 0) - 1200) <= 0.05);
   });
 });
+
+// Decisione del 2026-12-26: con la cassa in rosso le rate coprono le spese più il debito, contato
+// una volta sola, mostrato a parte e chiesto a chi ha l'arretrato. Nessun dato reale.
+describe('UNIT — piano rate con la cassa di partenza in rosso', () => {
+  const Y = 2027;
+  const q = [{ id: 101, perc: 50 }, { id: 102, perc: 30 }, { id: 104, perc: 20 }];
+  const cond = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 }, { id: 104, nome: 'Dora', edificioId: 1 }];
+  const vecchia = (importo, extra = {}) => ({ id: 9, data: '2026-05-10', titolo: 'Vecchia', categoria: 'altro', preventivo: String(importo), consuntivo: String(importo), split: q, edificioId: 1, ...extra });
+  const future = ['04', '07', '10'].map((m, i) => ({ id: i + 1, data: `2027-${m}-10`, titolo: 'S' + m, categoria: 'altro', preventivo: '400', consuntivo: '', split: q, edificioId: 1 }));
+  const versa = (id, importo, data = '2026-05-01') => ({ id: 5000 + id, condominoId: id, importo: String(importo), data, edificioId: 1 });
+  const mk = (extra, now = '2027-01-02T10:00:00') => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, filterAnni: [Y],
+      user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 }, condomini: cond, spese: [], entrate: [], ...extra });
+    return app;
+  };
+  const tot = (p) => Math.round(p.rate.reduce((a, r) => a + r.importoTotale, 0) * 100) / 100;
+  const debiti = (p) => Object.fromEntries(p.rate[0].perCondomino.map((c) => [c.nome, c.debito]));
+
+  it('il debito è contato una volta sola, tutto sulla prima rata, in ogni data', () => {
+    for (const [now, entrate] of [['2026-12-20T10:00:00', []], ['2027-01-02T10:00:00', []], ['2027-03-05T10:00:00', []]]) {
+      for (const buco of [50, 300, 1000]) {
+        const p = mk({ spese: [vecchia(buco), ...future], entrate }, now).calcolaPianoRate(Y);
+        assert.strictEqual(p.debitoPartenza, buco, now);
+        assert.strictEqual(tot(p), 1200 + buco, now + ' ' + buco);
+        assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [400 + buco, 400, 400], now);
+        assert.strictEqual(p.ancoraInRottura, false);
+        assert.strictEqual(p.serieMensile[11].saldo, 0, 'a fine anno la cassa torna a zero');
+      }
+    }
+  });
+  it('lo paga chi ha l\'arretrato, in proporzione; chi è in regola o in credito no', () => {
+    // Quote 500/300/200. Anna versa 200 (deve 300), Bruno 200 (deve 100), Dora 300 (credito 100): cassa -300.
+    const p = mk({ spese: [vecchia(1000), ...future], entrate: [versa(101, 200), versa(102, 200), versa(104, 300)] }).calcolaPianoRate(Y);
+    assert.strictEqual(p.debitoPartenza, 300);
+    assert.deepStrictEqual(debiti(p), { Anna: 225, Bruno: 75, Dora: 0 }); // 300 × 300/400 e 300 × 100/400
+    assert.deepStrictEqual(Array.from(p.rate[0].perCondomino.map((c) => c.importo)), [425, 195, 80]);
+    assert.strictEqual(p.totNonAttribuito, 0);
+  });
+  it('l\'arretrato di chi è uscito resta suo: segnalato con il nome, non addebitato agli altri', () => {
+    const condomini = [{ ...cond[0], disabled: true, dataUscita: '2026-12-01' }, cond[1], cond[2], { id: 103, nome: 'Carlo', edificioId: 1, dataIngresso: '2026-12-01' }];
+    const nuove = future.map((s) => ({ ...s, split: [{ id: 103, perc: 50 }, { id: 102, perc: 30 }, { id: 104, perc: 20 }] }));
+    const app = mk({ condomini, spese: [vecchia(1000), ...nuove], entrate: [versa(102, 300), versa(104, 200)] });
+    const p = app.calcolaPianoRate(Y);
+    assert.strictEqual(p.totNonAttribuito, 500);
+    assert.deepStrictEqual(Array.from(p.nonAttribuitoDettaglio.map((x) => [x.nome, x.importo].join(' '))), ['Anna 500']);
+    assert.deepStrictEqual(debiti(p), { Bruno: 0, Dora: 0, Carlo: 0 });
+    assert.strictEqual(tot(p), 1700);
+    const h = app.renderPianoRateBox(Y, true);
+    assert.ok(h.includes('Quota non attribuita') && h.includes('Anna') && h.includes('500,00'));
+  });
+  it('anno futuro: contano anche le spese ancora aperte e i versamenti previsti prima di quell\'anno', () => {
+    const aperta = vecchia(1000, { consuntivo: '', data: '2026-12-30' });
+    const p = mk({ spese: [aperta, ...future], entrate: [{ ...versa(101, 500, '2026-12-28'), previsionale: true }] }, '2026-12-20T10:00:00').calcolaPianoRate(Y);
+    assert.strictEqual(p.debitoPartenza, 500);
+    assert.deepStrictEqual(debiti(p), { Anna: 0, Bruno: 300, Dora: 200 });
+  });
+  it('cassa in rosso e nessuna spesa prevista: una sola rata per il debito, non "anno coperto"', () => {
+    const p = mk({ spese: [vecchia(900)] }).calcolaPianoRate(Y);
+    assert.strictEqual(p.coperto, false);
+    assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [900]);
+  });
+  it('pochi centesimi di arrotondamento non diventano una rata', () => {
+    const p = mk({ spese: [vecchia(100)], entrate: [versa(101, 99.98)] }).calcolaPianoRate(Y);
+    assert.strictEqual(p.coperto, true);
+  });
+  it('la schermata mostra il debito a parte e le rate create lo riportano nella descrizione', async () => {
+    const app = mk({ spese: [vecchia(300), ...future] });
+    const h = app.renderPianoRateBox(Y, true);
+    assert.ok(h.includes('La cassa parte in rosso di') && h.includes('rosso di cassa') && h.includes('per la cassa in rosso') && h.includes('1500,00'), h.slice(0, 900));
+    let salvate = null;
+    app.save = (k, v) => { if (k === 'cm_entrate') salvate = v; return Promise.resolve(true); };
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    const bottoni = { 'btn-conferma-rate-piano': {} };
+    app.document.getElementById = (id) => bottoni[id] || null;
+    app.document.querySelectorAll = () => [];
+    app.bindAzioniEntrate();
+    await bottoni['btn-conferma-rate-piano'].onclick();
+    assert.strictEqual(salvate.reduce((a, e) => a + parseFloat(e.importo), 0), 1500);
+    const anna = salvate.find((e) => e.condominoId === 101 && e.pianoRataN === 1);
+    assert.strictEqual(anna.importo, '350'); // 200 di quota + 150 di arretrato
+    assert.ok(/arretrato/.test(anna.descrizione));
+    assert.ok(!/arretrato/.test(salvate.find((e) => e.condominoId === 101 && e.pianoRataN === 2).descrizione));
+  });
+  it('con la cassa a zero o positiva il piano non cambia', () => {
+    const p = mk({ spese: future }).calcolaPianoRate(Y);
+    assert.strictEqual(p.debitoPartenza, 0);
+    assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [400, 400, 400]);
+    assert.ok(!mk({ spese: future }).renderPianoRateBox(Y, true).includes('rosso'));
+  });
+});
