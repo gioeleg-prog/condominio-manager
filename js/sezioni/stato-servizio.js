@@ -110,7 +110,7 @@ function opsWho(uid) {
 }
 
 const OPS_COLL = { expenses: 'Spesa', payments: 'Versamento', suppliers: 'Fornitore', members: 'Condomino', contatti: 'Contatti del condomino',
-  notices: 'Avviso', minutes: 'Verbale', works: 'Lavoro', resolutions: 'Delibera', impostazioni: 'Impostazioni' };
+  notices: 'Avviso', minutes: 'Verbale', works: 'Lavoro', resolutions: 'Delibera', deadlines: 'Scadenza', documents: 'Documento', impostazioni: 'Impostazioni' };
 
 const OPS_TYPE = { 'record.created': 'Creato', 'record.updated': 'Modificato', 'record.deleted': 'Cancellato',
   'record.restored': 'Ripristinato', 'record.purged': 'Eliminato definitivamente', 'role.assigned': 'Ruolo assegnato',

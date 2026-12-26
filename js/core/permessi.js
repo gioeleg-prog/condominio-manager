@@ -102,6 +102,12 @@ function getScadenzeVisibili() {
   return state.scadenze.filter(s => !s.edificioId || s.edificioId === edId);
 }
 
+// Filtra documenti visibili all'utente corrente (i riservati agli altri non arrivano: firestore.rules)
+function getDocumentiVisibili() {
+  const edId = isSuperAdmin(state.user) ? state.edificioAttivo : getUserEdificio(state.user);
+  return state.documenti.filter(d => (!d.edificioId || d.edificioId === edId) && (canUserAdmin(state.user) || d.riservato === false));
+}
+
 function getRuolo(u) {
   if (u.superAdmin) return 'superadmin';
   if (u.isAdmin) return 'adminedificio';

@@ -79,6 +79,11 @@ async function avvelenaIdentificativi(db) {
     storicoAggiornamenti: [{ data: PAYLOAD, autore: PAYLOAD, nota: PAYLOAD }, { data: '2026-01-01', autore: PAYLOAD, nota: PAYLOAD }] };
   await b1.collection('deadlines').doc('950').set({ ...sc, id: 950, data: '2027-01-01' });
   await b1.collection('deadlines').doc(bad).set({ ...sc, id: bad, data: PAYLOAD, chiusa: true });
+  // Documenti: come le scadenze, condivisi così li vede anche il condomino.
+  const file = (id) => ({ id, nome: 'f' + PAYLOAD, mime: 'x/' + PAYLOAD, size: PAYLOAD, storagePath: 'buildings/1/documenti/x', data: PAYLOAD, validoFino: PAYLOAD, autore: PAYLOAD });
+  const dc = { titolo: 'Doc' + PAYLOAD, categoria: PAYLOAD, note: 'n' + PAYLOAD, fornitoreId: bad, edificioId: 1, riservato: false, _deleted: false, allegati: [file(951), file(bad)] };
+  await b1.collection('documents').doc('950').set({ ...dc, id: 950, data: '2026-01-01', validoFino: '2027-01-01' });
+  await b1.collection('documents').doc(bad).set({ ...dc, id: bad, data: PAYLOAD, validoFino: PAYLOAD });
   // Riferimenti avvelenati su record con id valido.
   const rif = { expenses: ['fornitoreId', 'ricGruppoId', 'tabellaMillesimi'], payments: ['condominoId'],
     works: ['delibereRifId'], resolutions: ['verbaleRifId'] };

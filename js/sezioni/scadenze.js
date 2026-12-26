@@ -163,6 +163,7 @@ function renderModalScadenza(d) {
           <label for="sc-note">Note</label>
           <textarea id="sc-note" rows="2" maxlength="3000" placeholder="Es. disdetta entro 60 giorni…">${esc(d?.note || '')}</textarea>
           <p class="hint">La scadenza, con note e allegati, la vede tutto il condominio.</p>
+          ${d?.daRiservato ? '<div class="alert alert-warning" id="sc-riservato">Il documento è riservato agli amministratori, ma questa scadenza la vedono tutti: controlla che titolo, fornitore e note non dicano troppo.</div>' : ''}
         </div>
         <div class="field">
           <label>Allegati</label>

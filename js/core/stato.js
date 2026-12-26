@@ -104,6 +104,7 @@ let state = {
   lavori: load('cm_lavori', []),
   delibere: load('cm_delibere', []),
   scadenze: load('cm_scadenze', []),
+  documenti: load('cm_documenti', []),
   loginStats: load('cm_login_stats', {}), // { condominoId: { nome, ultimoLogin, totale, mensile:{'AAAA-MM':n} } }
   modal: null,
   filterCat: 'all',
@@ -126,6 +127,7 @@ let state = {
   speseSelezionate: new Set(), // ids selezionate per eliminazione massiva
   tab: 'spese',
   searchQ: '',
+  docQ: '', docCat: 'all', docAnno: 'all', // filtri della pagina Documenti
   sidebarOpen: false,
   viewer: null,
   pendingFiles: [],

@@ -1373,6 +1373,14 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
   });
   afterEach(() => { global.fetch = vero; });
   const copia = (opz) => df.copiaFileSuDrive(cred, bucket(), opz);
+  it('anche i file della pagina Documenti; il ripristino li riporta chiusi ai condomini', async () => {
+    const f = bucket().file('buildings/1/documenti/7_polizza.pdf');
+    await f.save(Buffer.from('doc'), { contentType: 'application/pdf', resumable: false, metadata: { metadata: { condiviso: 'si' } } });
+    assert.strictEqual((await copia()).copiati, 1);
+    await f.delete();
+    assert.strictEqual((await df.ripristinaFile(cred, bucket(), { conferma: true })).ripristinati, 1);
+    assert.strictEqual((await f.getMetadata())[0].metadata?.condiviso, undefined);
+  });
   const nomi = () => [...drive.values()].map((f) => f.name).sort();
 
   it('copia solo i file nuovi, con percorso, tipo e contenuto; la notte dopo non ricarica nulla', async () => {
