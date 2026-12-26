@@ -143,6 +143,8 @@ window.importaDati = function(file) {
         if (cfg.stateProp) state[cfg.stateProp] = d[key];
         return save(key, d[key], { aBlocchi: true });
       }));
+      // Le schede dei documenti sono tornate a com'erano nel backup: anche i loro file.
+      if (Array.isArray(d.cm_documenti)) esiti.push(await allineaFileDocumenti(state.documenti));
       setState({page:'dashboard'});
       if (esiti.every(ok => ok !== false)) avvisa('✅ Dati ripristinati con successo!');
       else avvisa('⚠️ Ripristino INCOMPLETO: una o più sezioni non sono state salvate e altre possono essere state scritte in parte. Ricarica la pagina e ripeti l’importazione del backup.');
@@ -600,7 +602,7 @@ function renderImpostazioni() {
     <div class="section-divider"><h3>⚠️ Zona pericolosa</h3></div>
     <div style="background:var(--red-light);border:1px solid var(--red-border);border-radius:var(--radius);padding:1.25rem;max-width:480px">
       <div style="font-weight:600;margin-bottom:.4rem;color:var(--red)">Svuota i dati di questo condominio</div>
-      <div style="font-size:13px;color:var(--red-strong);margin-bottom:.75rem">Elimina spese, entrate, fornitori, bacheca, verbali, lavori, delibere e scadenze di <strong>${esc((state.edifici.find(e=>e.id===state.edificioAttivo)||{nome:'—'}).nome)}</strong>. Gli altri condomini, i condomini registrati e i loro account non vengono toccati. Operazione irreversibile: scarica prima il backup.</div>
+      <div style="font-size:13px;color:var(--red-strong);margin-bottom:.75rem">Elimina spese, entrate, fornitori, bacheca, verbali, lavori, delibere, scadenze e documenti di <strong>${esc((state.edifici.find(e=>e.id===state.edificioAttivo)||{nome:'—'}).nome)}</strong>. Gli altri condomini, i condomini registrati e i loro account non vengono toccati. Operazione irreversibile: scarica prima il backup.</div>
       <button class="btn btn-danger" id="btn-reset">🗑 Svuota dati del condominio</button>
       <button class="btn btn-danger" id="btn-reset-cats" style="background:var(--amber-light);color:var(--amber);border-color:var(--amber-border)">↩ Ripristina categorie default</button>
     </div>
@@ -916,7 +918,7 @@ Sposta o elimina prima tutti i dati associati.`);
       '⚠️ Svuotare i dati di "' + edNome + '"?\n\n' +
       'Verranno CANCELLATI per questo condominio:\n' +
       '• spese, versamenti e fornitori\n' +
-      '• bacheca, verbali, lavori, delibere e scadenze\n\n' +
+      '• bacheca, verbali, lavori, delibere, scadenze e documenti\n\n' +
       'Restano invariati: gli altri condomini, i condomini registrati e i loro account, le categorie.\n\n' +
       'Operazione NON reversibile (scarica prima il backup).\n\nProcedi?'
     )) return;
@@ -930,7 +932,7 @@ Sposta o elimina prima tutti i dati associati.`);
 
     const patch = {};
     const sezioni = [['cm_spese','spese'], ['cm_entrate','entrate'], ['cm_fornitori','fornitori'], ['cm_bacheca','bacheca'],
-     ['cm_verbali','verbali'], ['cm_lavori','lavori'], ['cm_delibere','delibere'], ['cm_scadenze','scadenze']];
+     ['cm_verbali','verbali'], ['cm_lavori','lavori'], ['cm_delibere','delibere'], ['cm_scadenze','scadenze'], ['cm_documenti','documenti']];
     const esiti = sezioni.map(([key, prop]) => {
       patch[prop] = state[prop].filter(r => r.edificioId !== edId);
       return save(key, patch[prop]);

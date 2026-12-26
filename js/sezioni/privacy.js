@@ -19,7 +19,7 @@ const PRIVACY_BOZZA = `## Chi tratta i dati
 
 ## Quali dati trattiamo
 - **Anagrafici e di contatto:** nome e cognome, appartamento, email, numero di cellulare (facoltativo), nickname.
-- **Gestione del condominio:** millesimi, quote di spesa, versamenti e saldi, spese, entrate, delibere, verbali, lavori, scadenze, allegati caricati, comunicazioni inviate.
+- **Gestione del condominio:** millesimi, quote di spesa, versamenti e saldi, spese, entrate, delibere, verbali, lavori, scadenze, documenti del condominio, allegati caricati, comunicazioni inviate.
 - **Accesso e sicurezza:** email di accesso, ruolo assegnato, data e ora degli accessi, registro delle modifiche (chi ha fatto cosa e quando).
 
 Non trattiamo categorie particolari di dati (salute, opinioni, ecc.) e non facciamo profilazione né decisioni automatizzate.

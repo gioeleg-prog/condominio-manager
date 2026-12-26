@@ -111,6 +111,7 @@ function renderApp() {
     {id:'confronto', label:'Confronto anni', icon:svgConfronto()},
     {id:'fornitori', label:'Fornitori', icon:svgFornitori()},
     {id:'vita', label:'Vita condominiale', icon:svgVita()},
+    {id:'documenti', label:'Documenti', icon:svgDocumenti()},
     ...(canUserAdmin(user) ? [{id:'condomini', label:'Condomini', icon:svgCondomini()}] : []),
     ...(canUserAdmin(user) ? [{id:'registro', label:'Registro modifiche', icon:svgRegistro()}] : []),
     ...(isAdmin ? [{id:'impostazioni', label:'Impostazioni', icon:svgSettings()}] : []),
@@ -359,6 +360,7 @@ function renderPage() {
     case 'ricerca': return renderRicerca();
     case 'fornitori': return renderFornitori();
     case 'vita': return renderVita();
+    case 'documenti': return renderDocumenti();
     case 'condomini': return renderCondomini();
     case 'registro': return canUserAdmin(state.user) ? renderRegistro() : '<div class="empty"><p>Accesso non consentito.</p></div>';
     case 'impostazioni': return canUserSeeImpostazioni(state.user) ? renderImpostazioni() : '<div class="empty"><p>Accesso non consentito.</p></div>';
@@ -387,6 +389,7 @@ function renderModal() {
   if (m.type === 'delibera') return renderModalDelibera(m.data);
   if (m.type === 'scadenza') return renderModalScadenza(m.data);
   if (m.type === 'scadenza-fatta') return renderModalScadenzaFatta(m.data);
+  if (m.type === 'documento') return renderModalDocumento(m.data);
   if (m.type === 'storico-fornitore') return renderModalStoricoFornitore(m.data);
   if (m.type === 'change-pw') return renderModalChangePw();
   if (m.type === 'profilo') return renderModalProfilo(m.data);

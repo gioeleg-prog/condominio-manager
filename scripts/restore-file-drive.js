@@ -38,6 +38,7 @@ function leggiCredenziali() {
   if (!conferma) { console.log('Anteprima: nessuna scrittura. Aggiungi --confirm per ripristinare su ' + args.project + '.'); process.exit(0); }
   if (r.ripristinati) await db.collection('auditEvents').add({ type: 'backup.restored', file: 'File da Google Drive', docs: r.ripristinati, actorUid: process.env.USERNAME || 'script', at: FieldValue.serverTimestamp() });
   console.log(`Ripristinati ${r.ripristinati} file.`);
+  if (r.mancanti.some((m) => /\/documenti\//.test(m.nome))) console.log('File della pagina Documenti: tornano visibili ai soli amministratori. Per quelli mostrati a tutto il condominio, apri il documento con "Modifica" e salva.');
   r.errori.forEach((e) => console.error('NON ripristinato: ' + e));
   process.exit(r.errori.length ? 2 : 0);
 })().catch((e) => { console.error(e.message || e); process.exit(2); });

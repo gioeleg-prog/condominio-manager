@@ -1139,6 +1139,100 @@ describe('Storage: i file fuori dallo spazio allegati non sono leggibili (DAT-00
   });
 });
 
+// Archivio Documenti (2026-12-26): riservato agli amministratori finché non lo mostrano a tutti, scheda e file.
+describe('Documenti: riservati e condivisi', () => {
+  const firebase = require('firebase/compat/app').default;
+  const now = () => firebase.firestore.FieldValue.serverTimestamp();
+  const ctx = (uid, claims) => testEnv.authenticatedContext(uid, claims).firestore();
+  const A = { role: 'adminEdificio', buildingId: '1' };
+  const admin = () => ctx('u_admin', A), member = () => ctx('u_member', { role: 'member', buildingId: '1' }), editor = () => ctx('u_editor', { role: 'editor', buildingId: '1' });
+  const file = (n, extra = {}) => ({ id: 500 + n, nome: 'f' + n + '.pdf', mime: 'application/pdf', size: 1, storagePath: 'buildings/1/documenti/' + (500 + n) + '_' + 'n'.repeat(250) + '.pdf', caricatoIl: '2026-12-26', autore: 'A', data: '2026-01-01', validoFino: '2027-01-01', ...extra });
+  const doc = (id, extra = {}) => ({ id, edificioId: 1, titolo: 'Polizza', categoria: 'assicurazione', data: '2026-01-01', validoFino: '2027-01-01', fornitoreId: 5, note: 'x', riservato: true, allegati: [file(1)],
+    createdAt: 'x', createdBy: 'A', _createdBy: 'u_admin', _createdAt: now(), _updatedBy: 'u_admin', _updatedAt: now(), _deleted: false, ...extra });
+  const D = (db, id) => db.doc('buildings/1/documents/' + id);
+  const condivisi = (db, b = '1') => db.collection('buildings/' + b + '/documents').where('riservato', '==', false).where('_deleted', '==', false);
+
+  it('riservato: lo legge solo l\'amministratore del condominio; condiviso: tutto il condominio, nessun altro', async () => {
+    await assertSucceeds(D(admin(), 1).set(doc(1)));
+    await assertSucceeds(D(admin(), 2).set(doc(2, { riservato: false })));
+    await assertSucceeds(D(admin(), 3).set(doc(3, { riservato: false })));
+    await assertSucceeds(D(admin(), 3).set({ _deleted: true, _deletedBy: 'u_admin', _updatedBy: 'u_admin', _updatedAt: now() }, { merge: true }));
+    await assertSucceeds(admin().collection('buildings/1/documents').get());
+    for (const db of [member(), editor()]) {
+      await assertFails(D(db, 1).get());
+      await assertSucceeds(D(db, 2).get());
+      await assertFails(D(db, 3).get()); // condiviso ma cancellato
+      await assertFails(db.collection('buildings/1/documents').get());
+      await assertFails(db.collection('buildings/1/documents').where('riservato', '==', false).get());
+      const r = await assertSucceeds(condivisi(db).get());
+      if (r.size !== 1 || r.docs[0].id !== '2') throw new Error('attesa la sola scheda 2: ' + r.docs.map((d) => d.id));
+    }
+    for (const role of ['member', 'adminEdificio']) await assertFails(condivisi(ctx('u_x', { role, buildingId: '2' })).get());
+    await assertFails(condivisi(testEnv.unauthenticatedContext().firestore()).get());
+  });
+  it('scrive solo l\'amministratore, e solo schede complete con il file nello spazio documenti del condominio', async () => {
+    await assertFails(D(editor(), 4).set(doc(4, { _createdBy: 'u_editor', _updatedBy: 'u_editor' })));
+    await assertFails(D(member(), 4).set(doc(4, { _createdBy: 'u_member', _updatedBy: 'u_member' })));
+    for (const extra of [{ riservato: 'false' }, { riservato: null }, { categoria: 'x' }, { titolo: 5 }, { titolo: 'x'.repeat(201) }, { validoFino: '31/12/2027' }, { data: 'oggi' }, { allegati: [] }, { allegati: null },
+      { allegati: [file(1, { storagePath: 'buildings/1/allegati/a.pdf' })] }, { allegati: [file(1, { storagePath: 'buildings/2/documenti/a.pdf' })] }, { allegati: [file(1, { mime: 'text/html' })] }]) {
+      await assertFails(D(admin(), 4).set(doc(4, extra)));
+    }
+    await assertFails(D(admin(), 1).delete());
+    await assertFails(ctx('u_super', { role: 'superAdmin' }).doc('appdata/cm_documenti').set({ value: '[]' }));
+  });
+  it('otto file: creazione e modifica restano nel limite di 1000 espressioni; nove no', async () => {
+    const otto = Array.from({ length: 8 }, (_, i) => file(i + 1));
+    await assertSucceeds(D(admin(), 5).set(doc(5, { allegati: otto })));
+    const { _createdAt, ...resto } = doc(5, { allegati: Array.from({ length: 8 }, (_, i) => file(i + 21)) }); // tutti cambiati: caso peggiore
+    await assertSucceeds(D(admin(), 5).set(resto, { merge: true }));
+    await assertFails(D(admin(), 6).set(doc(6, { allegati: [...otto, file(9)] })));
+  });
+});
+
+describe('Storage: spazio Documenti, chiuso se il file non è segnato come condiviso', () => {
+  require('firebase/compat/storage');
+  let st;
+  before(async () => {
+    st = await initializeTestEnvironment({ projectId: 'neridarimini-storage-documenti',
+      storage: { rules: fs.readFileSync(path.join(__dirname, '..', 'storage.rules'), 'utf8'), host: 'localhost', port: 9199 } });
+  });
+  after(async () => { await st.cleanup(); });
+  const as = (role, buildingId = '1') => st.authenticatedContext('u_' + role + buildingId, { role, buildingId }).storage();
+  const P = 'buildings/1/documenti/';
+  const put = (s, nome, condiviso, extra = {}, byte = 3) => s.ref(P + nome).put(new Uint8Array(byte), { contentType: 'application/pdf', ...(condiviso ? { customMetadata: { condiviso } } : {}), ...extra });
+
+  it('riservato o senza segno: solo amministratori; condiviso: tutto il condominio; e torna chiuso', async () => {
+    const adm = as('adminEdificio');
+    await assertSucceeds(put(adm, 'a.pdf', 'no'));
+    await assertSucceeds(put(adm, 'b.pdf'));
+    await assertSucceeds(put(adm, 'c.pdf', 'si'));
+    for (const role of ['member', 'editor']) {
+      await assertFails(as(role).ref(P + 'a.pdf').getMetadata());
+      await assertFails(as(role).ref(P + 'b.pdf').getMetadata());
+      await assertSucceeds(as(role).ref(P + 'c.pdf').getMetadata());
+      await assertFails(as(role).ref(P).listAll());
+      await assertFails(as(role).ref(P + 'a.pdf').updateMetadata({ customMetadata: { condiviso: 'si' } }));
+    }
+    await assertSucceeds(adm.ref(P + 'a.pdf').getMetadata());
+    await assertSucceeds(as('superAdmin', '').ref(P + 'a.pdf').getMetadata());
+    for (const role of ['member', 'adminEdificio']) await assertFails(as(role, '2').ref(P + 'c.pdf').getMetadata());
+    await assertFails(st.unauthenticatedContext().storage().ref(P + 'c.pdf').getMetadata());
+    await assertSucceeds(adm.ref(P + 'c.pdf').updateMetadata({ customMetadata: { condiviso: 'no' } }));
+    await assertFails(as('member').ref(P + 'c.pdf').getMetadata());
+  });
+  it('scrivono e cancellano solo gli amministratori; tipi noti, fino a 10 MB', async () => {
+    const adm = as('adminEdificio');
+    for (const role of ['member', 'editor']) await assertFails(put(as(role), 'd.pdf', 'no'));
+    await assertFails(put(as('adminEdificio', '2'), 'd.pdf', 'no'));
+    await assertFails(put(adm, 'd.html', 'no', { contentType: 'text/html' }));
+    await assertFails(put(adm, 'sotto/d.pdf', 'no'));
+    await assertSucceeds(put(adm, 'd.pdf', 'si', {}, 10 * 1024 * 1024));
+    await assertFails(put(adm, 'e.pdf', 'no', {}, 10 * 1024 * 1024 + 1));
+    for (const role of ['member', 'editor']) await assertFails(as(role).ref(P + 'd.pdf').delete());
+    await assertSucceeds(adm.ref(P + 'd.pdf').delete());
+  });
+});
+
 // Decisione del 2026-12-26: l'amministratore legge il registro del suo condominio, e solo quello.
 describe('auditEvents: registro modifiche', () => {
   const ctx = (uid, claims) => testEnv.authenticatedContext(uid, claims).firestore();
