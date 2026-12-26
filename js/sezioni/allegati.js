@@ -151,7 +151,13 @@ const MAX_ALLEGATI = 10;
 // quel blob è un unico documento condiviso da tutti gli edifici (limite 1MB) e ogni
 // save() lo riscriveva per intero, allegati compresi.
 async function handleFilesDrop(files) {
-  const MAX = 5 * 1024 * 1024; // 5MB per file (rispecchia il limite di storage.rules)
+  // Pagina Documenti: spazio separato (documenti/), un file solo, che nasce chiuso ai condomini.
+  const perDocumento = state.modal?.type === 'documento';
+  const MAX = perDocumento ? DOC_MAX_BYTE : 5 * 1024 * 1024; // per file (rispecchia il limite di storage.rules)
+  if (perDocumento && (state.pendingFiles.length || files.length > 1)) {
+    avvisa(state.pendingFiles.length ? 'C\'è già un file: toglilo con 🗑 per sceglierne un altro.' : 'Scegli un solo file per documento.');
+    return;
+  }
   const added = [];
   const giaPresenti = (state.modal?.data?.allegati || []).length + state.pendingFiles.length;
   for (const file of Array.from(files)) {
@@ -159,13 +165,13 @@ async function handleFilesDrop(files) {
       avvisa(`Si possono allegare al massimo ${MAX_ALLEGATI} file per scheda: "${file.name}" e gli eventuali successivi non sono stati aggiunti.`);
       break;
     }
-    if (file.size > MAX) { avvisa(`Il file "${file.name}" supera il limite di 5MB.`); continue; }
+    if (file.size > MAX) { avvisa(`Il file "${file.name}" supera il limite di ${MAX / 1024 / 1024}MB.`); continue; }
     const id = newId();
     try {
       const { storage, ref, uploadBytes } = window._fb;
-      const storagePath = `buildings/${state.edificioAttivo}/allegati/${id}_${file.name}`;
+      const storagePath = `buildings/${state.edificioAttivo}/${perDocumento ? 'documenti' : 'allegati'}/${id}_${file.name}`;
       const fileRef = ref(storage, storagePath);
-      await uploadBytes(fileRef, file, { contentType: file.type || 'application/octet-stream' });
+      await uploadBytes(fileRef, file, { contentType: file.type || 'application/octet-stream', ...(perDocumento ? { customMetadata: { condiviso: 'no' } } : {}) });
       // Non salviamo un URL pubblico: getDownloadURL() incorpora un token che
       // funziona per chiunque lo possieda, bypassando le storage.rules. I byte si
       // recuperano on-demand con l'SDK autenticato (getBytes), che le rispetta.

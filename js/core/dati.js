@@ -25,6 +25,7 @@ const APPDATA_CONFIG = {
   cm_lavori:          { writeRole: 'adminOnly', stateProp: 'lavori',    coll: 'works' },
   cm_delibere:        { writeRole: 'adminOnly', stateProp: 'delibere',  coll: 'resolutions' },
   cm_scadenze:        { writeRole: 'adminOnly', stateProp: 'scadenze',  coll: 'deadlines' },
+  cm_documenti:       { writeRole: 'adminOnly', stateProp: 'documenti', coll: 'documents' },
   cm_edifici:         { stateProp: 'edifici', buildings: true },
   cm_categorie:       {},
   cm_edificio_attivo: { stateProp: 'edificioAttivo' },
@@ -509,23 +510,37 @@ function unisciContatti(lista, perId) {
   });
 }
 
+// true se l'ultima lettura dell'archivio Documenti non è riuscita (avviso nella pagina).
+let _documentiNonLetti = false;
+// Documenti: chi non amministra legge solo quelli condivisi, e deve chiederli così (firestore.rules).
+// Un errore qui non ferma l'accesso all'app: null, e la pagina Documenti lo dice.
+async function leggiDocumenti(profile, edId) {
+  const { db, getDocs, collection, query, where } = window._fb;
+  const coll = collection(db, 'buildings', edId, APPDATA_CONFIG.cm_documenti.coll);
+  try {
+    return (await getDocs(canUserAdmin(profile) ? coll : query(coll, where('riservato', '==', false), where('_deleted', '==', false)))).docs;
+  } catch (e) { console.warn('Documenti non letti:', e.code || e.message); return null; }
+}
+
 // Legge le collezioni dei record per gli edifici indicati, senza toccare la
 // memoria dell'app (vedi fbApplicaBuildings).
 async function leggiRecordEdifici(profile, edifici) {
   const { db, getDocs, collection } = window._fb;
   const perKey = {}, docsPerKey = {};
+  let documentiNonLetti = false;
   // I contatti (solo amministratori ed editor) partono insieme alle altre
   // collezioni: prima si aspettava la fine di tutte per leggerli.
   const contattiP = canUserEdit(profile) ? leggiContatti(edifici) : Promise.resolve(null);
   await Promise.all(RECORD_KEYS.filter(k => APPDATA_CONFIG[k].coll).map(async (key) => {
-    const parts = await Promise.all(edifici.map(async (ed) =>
-      (await getDocs(collection(db, 'buildings', String(ed.id), APPDATA_CONFIG[key].coll))).docs));
+    const parts = await Promise.all(edifici.map(async (ed) => key === 'cm_documenti'
+      ? (await leggiDocumenti(profile, String(ed.id))) || (documentiNonLetti = true, [])
+      : (await getDocs(collection(db, 'buildings', String(ed.id), APPDATA_CONFIG[key].coll))).docs));
     docsPerKey[key] = parts.flat();
     perKey[key] = fromDocs(docsPerKey[key]);
   }));
   const contatti = await contattiP;
   if (perKey.cm_condomini && canUserEdit(profile)) perKey.cm_condomini = unisciContatti(perKey.cm_condomini, contatti && contatti.perId);
-  return { perKey, docsPerKey, contatti };
+  return { perKey, docsPerKey, contatti, documentiNonLetti };
 }
 
 // Carica edifici e dati per edificio: tutti per il superAdmin, solo il proprio
@@ -563,6 +578,7 @@ async function fbLoadBuildings(profile, opz = {}) {
 // Adotta nella memoria dell'app ciò che ha letto fbLoadBuildings (versioni per
 // il controllo dei conflitti, copia del server, cache).
 function fbApplicaBuildings(r) {
+  _documentiNonLetti = !!r.documentiNonLetti;
   if (r.docsEdifici.length) setVersioni('cm_edifici', r.docsEdifici);
   Object.entries(r.docsPerKey).forEach(([key, docs]) => setVersioni(key, docs));
   if (r.contatti) {
@@ -588,7 +604,7 @@ function fbApplicaBuildings(r) {
 const RECORD_SCHEMA = {
   arrays: { allegati: 'object', split: 'object', storicoAggiornamenti: 'object', argomenti: 'string', decisioni: 'string' },
   text: ['titolo', 'testo', 'descrizione', 'descrizioneSintetica', 'nome', 'appartamento', 'email', 'username', 'note', 'responsabile',
-    'indirizzo', 'categoria', 'tipo', 'tipoSpesa', 'stato', 'data', 'scadenza', 'telefono', 'dataIngresso', 'dataUscita', 'notificaEmail', 'tabellaMillesimi'],
+    'indirizzo', 'categoria', 'tipo', 'tipoSpesa', 'stato', 'data', 'scadenza', 'telefono', 'validoFino', 'dataIngresso', 'dataUscita', 'notificaEmail', 'tabellaMillesimi'],
 };
 
 function normalizeRecords(arr) {

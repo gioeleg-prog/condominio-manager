@@ -77,6 +77,8 @@ function isRef(v) {
 // storage.rules (allowedType) e di MIME_ALLEGATI in js/sezioni/allegati.js (le tre
 // copie le tiene allineate un test di qa/unit.spec.js, DAT-009); niente SVG né
 // HTML, che un visualizzatore potrebbe trattare come contenuto attivo.
+// Lo spazio documenti/ (pagina Documenti) ha lo stesso formato: chi può aprire il file lo decidono
+// le storage.rules, quindi citarlo in un altro record non lo rende leggibile.
 // Vale per gli allegati nuovi o cambiati: in un record che esiste già, un allegato
 // identico a uno salvato non si ricontrolla (validAllegatiAgg, CR-001).
 function validAllegato(a) {
@@ -84,7 +86,7 @@ function validAllegato(a) {
   // errore e la regola nega; ogni controllo in meno vale per ciascun allegato)
   return a.nome is string
     && (string(a.id) + '<' + string(a.get('storagePath', null)) + '<' + string(a.get('data64', null)) + '<' + a.mime).matches(
-         "[^'\"<>&]{1,100}<(null|buildings/[A-Za-z0-9_.-]{1,64}/allegati/[^/<]{1,300})<(null|data:[A-Za-z0-9.+/-]{1,100}(;[A-Za-z0-9=._-]{1,40})*;base64,[A-Za-z0-9+/=]*)<(image/(png|jpe?g|gif|webp|heic|heif|bmp|tiff)|application/(pdf|octet-stream|msword|rtf|zip)|application/vnd\\.(ms-excel|ms-powerpoint|openxmlformats-officedocument\\.(wordprocessingml\\.document|spreadsheetml\\.sheet|presentationml\\.presentation)|oasis\\.opendocument\\.(text|spreadsheet|presentation|graphics))|text/(plain|csv))");
+         "[^'\"<>&]{1,100}<(null|buildings/[A-Za-z0-9_.-]{1,64}/(allegati|documenti)/[^/<]{1,300})<(null|data:[A-Za-z0-9.+/-]{1,100}(;[A-Za-z0-9=._-]{1,40})*;base64,[A-Za-z0-9+/=]*)<(image/(png|jpe?g|gif|webp|heic|heif|bmp|tiff)|application/(pdf|octet-stream|msword|rtf|zip)|application/vnd\\.(ms-excel|ms-powerpoint|openxmlformats-officedocument\\.(wordprocessingml\\.document|spreadsheetml\\.sheet|presentationml\\.presentation)|oasis\\.opendocument\\.(text|spreadsheet|presentation|graphics))|text/(plain|csv))");
 }
 // Le regole non hanno cicli: si controllano uno per uno gli elementi, fino a
 // 10 (MAX_ALLEGATI in js/sezioni/allegati.js); una lista più lunga è
@@ -449,13 +451,35 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Archivio Documenti (js/sezioni/documenti.js): nasce riservato agli amministratori, che decidono
+      // quali mostrare a tutto il condominio. Gli altri leggono solo quelli condivisi e non cancellati,
+      // e devono chiederli così (filtro su riservato e _deleted): le regole non tolgono righe da un elenco.
+      // Il primo allegato è il file attuale, gli altri le versioni precedenti. Il file ha un blocco
+      // suo nelle storage.rules (spazio documenti/).
+      match /documents/{docId} {
+        allow read: if canAdmin(buildingId)
+          || (inBuilding(buildingId) && resource.data.riservato == false && resource.data._deleted == false);
+        allow create, update: if canAdmin(buildingId)
+          && request.resource.data.allegati.size() <= 8 // non 10: con questi controlli in più si supererebbe il limite di 1000 espressioni
+          && validRecord(buildingId, docId)
+          && request.resource.data.riservato is bool
+          && request.resource.data.titolo is string && request.resource.data.titolo.size() <= 200
+          && request.resource.data.categoria in ['regolamento', 'assicurazione', 'contratti', 'impianti', 'lavori', 'fiscale', 'altro']
+          && dataOk(request.resource.data, 'validoFino')
+          && request.resource.data.allegati[0].storagePath.matches('buildings/' + buildingId + '/documenti/[^/]+');
+        allow delete: if isSuperAdmin();
+      }
+
       // Dati finanziari: anche 'editor' nel proprio edificio.
       match /{coll}/{docId} {
         allow read: if inBuilding(buildingId)
           && coll in ['expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions', 'deadlines'];
-        allow create, update: if validRecord(buildingId, docId) && (
+        // (prima la collezione e il ruolo: per le collezioni con regole proprie, qui sopra, validRecord
+        // non si calcola una seconda volta e non consuma il limite di 1000 espressioni)
+        allow create, update: if (
              (coll in ['expenses', 'payments', 'suppliers'] && canEdit(buildingId))
-          || (coll in ['notices', 'minutes', 'works', 'resolutions', 'deadlines'] && canAdmin(buildingId)));
+          || (coll in ['notices', 'minutes', 'works', 'resolutions', 'deadlines'] && canAdmin(buildingId)))
+          && validRecord(buildingId, docId);
         allow delete: if isSuperAdmin()
           && coll in ['expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions', 'deadlines'];
       }

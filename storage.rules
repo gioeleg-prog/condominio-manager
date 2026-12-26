@@ -31,6 +31,12 @@ function canWrite(buildingId) {
     request.auth.token.role in ['superAdmin', 'adminEdificio', 'editor'];
 }
 
+function isAdmin(buildingId) {
+  return request.auth != null &&
+    (request.auth.token.role == 'superAdmin' ||
+      (request.auth.token.role == 'adminEdificio' && request.auth.token.buildingId == buildingId));
+}
+
 function allowedType() {
   return request.resource.contentType.matches('image/(png|jpe?g|gif|webp|heic|heif|bmp|tiff)') ||
     request.resource.contentType.matches('application/(pdf|octet-stream|msword|rtf|zip)') ||
@@ -42,7 +48,7 @@ service firebase.storage {
   match /b/{bucket}/o {
     // Audit 2026-10-24: solo lo spazio allegati del condominio, un file per
     // percorso (nome fino a 300 caratteri, come nelle firestore.rules).
-    // Un file fuori da buildings/{id}/allegati/ non è leggibile né scrivibile da
+    // Un file fuori da qui e da documenti/ (più sotto) non è leggibile né scrivibile da
     // nessuno (nemmeno se un record lo cita): vale il rifiuto in fondo.
     // L'elenco dei tipi (allowedType) è lo stesso di firestore.rules (validAllegato)
     // e di MIME_ALLEGATI in js/sezioni/allegati.js: le tre copie vanno cambiate insieme
@@ -54,6 +60,21 @@ service firebase.storage {
         request.resource.size < 5 * 1024 * 1024 &&
         allowedType();
       allow delete: if canWrite(buildingId);
+    }
+    // Archivio Documenti (js/sezioni/documenti.js): spazio separato, fino a 10 MB, scritto solo dagli
+    // amministratori. Il resto del condominio apre un file solo se è segnato come condiviso nei suoi
+    // metadati (condiviso = 'si', lo scrive l'app quando il documento viene mostrato a tutti). Senza
+    // quel segno, per esempio dopo un ripristino dalla copia su Drive, il file resta chiuso.
+    // Serve un segno sul file perché le regole di Storage non leggono Firestore senza un permesso in più.
+    match /buildings/{buildingId}/documenti/{fileName} {
+      allow get: if isAdmin(buildingId) ||
+        (inBuilding(buildingId) && resource.metadata.condiviso == 'si');
+      allow list: if isAdmin(buildingId);
+      allow create, update: if isAdmin(buildingId) &&
+        fileName.size() <= 300 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        allowedType();
+      allow delete: if isAdmin(buildingId);
     }
     // Default deny esplicito.
     match /{allPaths=**} {

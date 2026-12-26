@@ -67,6 +67,10 @@ function cercaNelSito(q) {
   aggiungi('scadenze', 'Scadenze', '📅', getScadenzeVisibili().filter(s => trova([s.titolo, s.tipo, s.note, dataPdf(s.data)])).sort(recenti)
     .map(s => ({ id: s.id, data: s.data, titolo: s.titolo || 'Scadenza', sotto: [dataPdf(s.data), s.chiusa ? 'conclusa' : ''], campi: [s.note], apri: () => vita('scadenze', 'scadenza', s) })));
 
+  aggiungi('documenti', 'Documenti', '📁', getDocumentiVisibili().filter(d => trova([d.titolo, DOC_CATEGORIE[docCategoria(d)], d.note, dataPdf(d.data), dataPdf(d.validoFino), nomeForn(d.fornitoreId), d.allegati?.[0]?.nome])).sort(recenti)
+    .map(d => ({ id: d.id, data: d.data, titolo: d.titolo || 'Documento', sotto: [dataPdf(d.data), DOC_CATEGORIE[docCategoria(d)], nomeForn(d.fornitoreId)], campi: [d.note, d.allegati?.[0]?.nome],
+      apri: () => setState({ page: 'documenti', docQ: d.titolo || '', docCat: 'all', docAnno: 'all' }) })));
+
   // L'elenco delle persone resta riservato agli amministratori, come la pagina Condomini.
   if (canAdmin) {
     aggiungi('condomini', 'Condomini', '👥', getCondominiVisibili().filter(c => !c.superAdmin && trova([c.nome, c.appartamento, c.email, c.username]))
@@ -116,7 +120,7 @@ function renderRicerca() {
       <div><div class="page-title">Ricerca ${btnGuida()}</div><div class="page-sub">${esc(nomeEdificioAttivo())}</div></div>
     </div>
     <form class="ric-form" id="ric-form" role="search">
-      <label for="ric-q" class="ric-lbl">Cerca in spese, versamenti, fornitori, bacheca, verbali, lavori, delibere e scadenze${canUserAdmin(state.user) ? ', condomini' : ''}</label>
+      <label for="ric-q" class="ric-lbl">Cerca in spese, versamenti, fornitori, bacheca, verbali, lavori, delibere, scadenze e documenti${canUserAdmin(state.user) ? ', condomini' : ''}</label>
       <div class="ric-riga">
         <input type="search" id="ric-q" value="${esc(q)}" placeholder="Es. ascensore, Pulito Srl, 1200, assemblea…" autocomplete="off" data-focus-key="ric-q">
         <button type="submit" class="btn btn-primary" style="width:auto">🔍 Cerca</button>

@@ -173,7 +173,7 @@ const GUIDA = {
   },
   ricerca: {
     titolo: 'Ricerca',
-    breve: 'Trova in un colpo spese, versamenti, fornitori, avvisi, verbali, lavori, delibere e scadenze che contengono le parole cercate.',
+    breve: 'Trova in un colpo spese, versamenti, fornitori, avvisi, verbali, lavori, delibere, scadenze e documenti che contengono le parole cercate.',
     trovi: [
       'I risultati raggruppati per sezione, con il numero di voci trovate e le parole evidenziate.',
       ['admin', 'Anche i condomini (nome, appartamento, email): solo per chi amministra.'],
@@ -236,6 +236,31 @@ const GUIDA = {
       ['admin', 'Per evitare abusi e il blocco della casella, ogni condominio può mandare al massimo 5 invii all\'ora e 50 destinatari in 24 ore (contano avvisi, verbali, rendiconti, estratti conto e promemoria). Se il limite è raggiunto l\'app te lo dice prima di pubblicare, con il tempo di attesa: puoi pubblicare senza email e usare "Invia di nuovo per email" più tardi.'],
     ],
   },
+  documenti: {
+    titolo: 'Documenti',
+    breve: 'L\'archivio del condominio: regolamento, polizze, contratti, certificati.',
+    trovi: [
+      ['noadmin', 'I documenti che l\'amministratore mostra a tutto il condominio, divisi per categoria.'],
+      ['admin', 'I documenti divisi per categoria, con "🔒 Solo amministratori" o "👥 Tutto il condominio".'],
+      'Fino a quando valgono: in rosso quelli scaduti, in giallo quelli che scadono entro 30 giorni.',
+      '"Versioni precedenti": i file sostituiti, con le loro date.',
+    ],
+    fare: [
+      ['Trovare un documento', 'Scrivi in "🔍 Cerca…" oppure scegli categoria e anno; "✕ Reset" li azzera.'],
+      ['Aprire il file', '👁 lo mostra, ⬇ lo scarica.'],
+      ['admin', 'Aggiungere un documento', '"+ Nuovo documento": file (uno, fino a 10 MB), titolo, categoria e data. Nasce visibile ai soli amministratori.'],
+      ['admin', 'Mostrarlo a tutti', 'La matita, poi "👥 Tutto il condominio". Da quel momento tutti possono aprire anche le versioni precedenti. Per tornare indietro scegli "🔒 Solo amministratori".'],
+      ['admin', 'Sostituire un file', '"🔄 Nuova versione", per esempio con la polizza rinnovata: quello di prima resta fra le versioni precedenti (al massimo 7).'],
+      ['admin', 'Ricordare la fine validità', 'Se compili "Valido fino al", dopo il salvataggio l\'app propone di aggiungere o aggiornare una scadenza.'],
+    ],
+    sapere: [
+      ['admin', 'Le scadenze le vede tutto il condominio: per un documento riservato controlla il titolo prima di salvarla.'],
+      ['admin', 'Chi ha "Modifica" non è amministratore: vede solo i documenti mostrati a tutti e non può cambiarli.'],
+      ['admin', 'Un documento reso riservato non si apre più, ma chi lo aveva già scaricato conserva la sua copia.'],
+      ['admin', 'Eliminando un documento si eliminano tutti i suoi file. La copia di sicurezza li conserva per 90 giorni.'],
+      ['admin', 'Fatture e verbali restano allegati alla loro spesa o al loro verbale: quelli li vede tutto il condominio, come sempre.'],
+    ],
+  },
   condomini: {
     titolo: 'Condomini',
     breve: 'Le persone del condominio e cosa possono fare nell\'app.',
@@ -279,7 +304,7 @@ const GUIDA = {
     breve: 'Chi ha aggiunto, modificato o cancellato cosa nel tuo condominio, dalla più recente.',
     trovi: [
       'Per ogni voce: data e ora, chi l\'ha fatta, che cosa ha toccato e i valori prima → dopo. Se cambia la ripartizione di una spesa vedi la quota di ogni persona.',
-      'Spese, versamenti, fornitori, condomini e contatti, avvisi, verbali, lavori, delibere, scadenze, nomine e permessi, impostazioni del condominio.',
+      'Spese, versamenti, fornitori, condomini e contatti, avvisi, verbali, lavori, delibere, scadenze, documenti, nomine e permessi, impostazioni del condominio.',
     ],
     fare: [
       ['Cercare una modifica', 'Usa "Che cosa", "Chi" e le date "Dal" e "Al"; "✕ Reset" li azzera.'],

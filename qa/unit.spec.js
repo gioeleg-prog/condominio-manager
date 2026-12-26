@@ -346,7 +346,7 @@ describe('UNIT — guida rapida delle pagine', () => {
   const guida = (page, ruolo) => { app.__set('state', { ...app.__get('state'), page, user: user(ruolo) }); return app.renderGuida(); };
 
   it('ogni pagina del menu ha la sua guida', () => {
-    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'preventivo', 'confronto', 'ricerca', 'fornitori', 'vita', 'condomini', 'registro', 'impostazioni']) {
+    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'preventivo', 'confronto', 'ricerca', 'fornitori', 'vita', 'documenti', 'condomini', 'registro', 'impostazioni']) {
       assert.ok(GUIDA[p] && GUIDA[p].titolo && GUIDA[p].breve, 'manca la guida di ' + p);
     }
   });
@@ -3209,6 +3209,7 @@ describe('UNIT — PERF: accesso più rapido senza cambiare cosa vede ciascun ru
       auth: { currentUser: { uid: 'u1' } }, db: {},
       doc: (_db, ...p) => ({ path: p.join('/') }),
       collection: (_db, ...p) => ({ path: p.join('/') }),
+      where: (...w) => w.join(' '), query: (ref, ...w) => ({ ...ref, filtro: w.join(', ') }),
       getDoc: async (ref) => {
         log.push('getDoc ' + ref.path);
         if (ritardoDocEdificio && /^buildings\/[^/]+$/.test(ref.path)) await ritardoDocEdificio;
@@ -3218,7 +3219,7 @@ describe('UNIT — PERF: accesso più rapido senza cambiare cosa vede ciascun ru
           : { exists: () => false, data: () => undefined, ref };
       },
       getDocs: async (ref) => {
-        log.push('getDocs ' + ref.path);
+        log.push('getDocs ' + ref.path + (ref.filtro ? ' [' + ref.filtro + ']' : ''));
         const docs = (ARCHIVIO[ref.path] || []).map(([id, d]) => docDi(ref.path, id, d));
         return { docs, size: docs.length };
       },
@@ -3284,6 +3285,7 @@ describe('UNIT — PERF: accesso più rapido senza cambiare cosa vede ciascun ru
         assert.ok(fb.log.includes('getDocs buildings/1/' + coll), 'collezione non richiesta in anticipo: ' + coll);
       }
       assert.ok(!fb.log.some((r) => /contatti/.test(r)), 'un condomino semplice non chiede i contatti');
+      assert.ok(fb.log.includes('getDocs buildings/1/documents [riservato == false, _deleted == false]'), 'documenti: chiede solo i condivisi');
       sblocca();
       const r = await p;
       uguali(r.edifici.map((e) => e.id), [1]);
@@ -4309,6 +4311,157 @@ describe('UNIT — scadenze del condominio', () => {
     el['btn-save-scadenza'].onclick();
     const r = app.__get('state').scadenze[0];
     assert.deepStrictEqual([r.titolo, r.data, r.ripetiMesi, r.fornitoreId, r.promemoria, r.storicoAggiornamenti.length, r.allegati.length], ['Nuovo', '2027-07-01', 6, 5, false, 1, 1]);
+  });
+});
+
+describe('UNIT — archivio documenti', () => {
+  const ADMIN = { id: 102, nome: 'Bruno', isAdmin: true, edificioId: 1 }, MARTA = { id: 103, nome: 'Marta', canEdit: true, edificioId: 1 };
+  const f = (id) => ({ id, nome: 'f' + id + '.pdf', mime: 'application/pdf', size: 10, storagePath: 'buildings/1/documenti/' + id });
+  const d = (id, extra = {}) => ({ id, titolo: 'Doc ' + id, categoria: 'contratti', data: '2026-03-01', validoFino: '', riservato: true, edificioId: 1, allegati: [f(id * 10)], ...extra });
+  // Finto server: `passi` registra l'ordine di file e scheda; `guasti` fa fallire un passo.
+  const mk = (documenti = [], user = ADMIN, { salva = true, guasti = {}, server } = {}) => {
+    const app = loadApp({ now: '2027-01-10T09:00:00' });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], page: 'documenti', user, documenti, pendingFiles: [], scadenze: [], condomini: [], fornitori: [{ id: 5, nome: 'Assicura <b>', edificioId: 1 }] });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    app.passi = []; app.domande = [];
+    const passo = (nome) => { app.passi.push(nome); if (guasti[nome]) throw Object.assign(new Error('x'), { code: guasti[nome] }); };
+    app.save = async (k) => { app.passi.push('scheda'); if (!salva) { await new Promise((r) => setTimeout(r, 0)); app.__get('state').documenti = documenti; } return salva; };
+    app.chiedi = async (t) => { app.domande.push(t); return true; };
+    app.reportClientError = () => {};
+    app._fb = { storage: {}, db: {}, doc: (_d, ...p) => p.join('/'), ref: (_s, p) => p.split('/').pop(),
+      getDoc: async () => ({ exists: () => true, data: () => server || documenti[0] }),
+      updateMetadata: async (r, m) => passo((m.customMetadata.condiviso === 'si' ? 'apre ' : 'chiude ') + r), deleteObject: async (r) => passo('cancella ' + r) };
+    return app;
+  };
+  const scheda = (app, md, valori = {}, tutti = false) => {
+    app.__get('state').modal = { type: 'documento', data: md };
+    const v = { 'doc-titolo': 'Polizza', 'doc-data': '2027-01-02', 'doc-fine': '', 'doc-categoria': 'assicurazione', 'doc-fornitore': '5', 'doc-note': '', ...valori };
+    const el = { 'btn-save-documento': { dataset: {} }, 'doc-err': { style: {} }, 'doc-vede-tutti': { checked: tutti } };
+    for (const [k, x] of Object.entries(v)) el[k] = { value: x };
+    app.document.getElementById = (id) => el[id] || null;
+    app.bindSchedaDocumenti();
+    return { el, salva: () => el['btn-save-documento'].onclick() };
+  };
+
+  it('elenco: categorie, riservatezza, validità; testo protetto; altro condominio escluso', () => {
+    const app = mk([d(1, { titolo: '<img src=x>', validoFino: '2027-01-08', fornitoreId: 5 }), d(2, { riservato: false, validoFino: '2027-02-01', categoria: 'regolamento' }), d(3, { validoFino: '2028-01-01', allegati: [f(30), { ...f(31), data: '2025-03-01' }] }), d(9, { edificioId: 2 })]);
+    const h = app.renderDocumenti();
+    assert.ok(h.includes('Scaduto il 08/01/2027') && h.includes('Valido fino al 01/02/2027') && h.includes('Versioni precedenti (1)') && h.includes('del 01/03/2025'));
+    assert.ok(h.includes('🔒 Solo amministratori') && h.includes('👥 Tutto il condominio') && h.includes('3 documenti'));
+    assert.ok(!h.includes('data-documento="9"') && !h.includes('<img src=x>') && h.includes('Assicura &lt;b&gt;'));
+    assert.ok(h.indexOf('data-documento="2"') < h.indexOf('data-documento="3"'), 'regolamento prima dei contratti');
+    assert.strictEqual((h.match(/data-del-allegato/g) || []).length, 1, 'si elimina una versione precedente, mai il file attuale');
+  });
+  it('chi non amministra: solo i condivisi (un valore mancante vale riservato), nessun pulsante, nemmeno nella ricerca', () => {
+    const app = mk([d(1), d(2, { riservato: false }), d(3, { riservato: undefined })], MARTA);
+    const h = app.renderDocumenti();
+    assert.ok(h.includes('data-documento="2"') && !h.includes('data-documento="1"') && !h.includes('data-documento="3"'));
+    assert.ok(!/btn-nuovo-documento|data-(edit|del|versione)-documento|data-del-allegato|Solo amministratori/.test(h));
+    assert.deepStrictEqual(app.cercaNelSito('doc').gruppi.find((g) => g.chiave === 'documenti').voci.map((v) => v.id), [2]);
+  });
+  it('filtri: parole senza accenti, categoria e anno insieme', () => {
+    const app = mk([d(1, { titolo: 'Conformità ascensore', categoria: 'impianti', data: '2024-05-01' }), d(2, { titolo: 'Conformità gas', categoria: 'impianti' }), d(3)]);
+    const ids = (p) => { Object.assign(app.__get('state'), { docQ: '', docCat: 'all', docAnno: 'all', ...p }); return app.documentiFiltrati().map((x) => x.id); };
+    assert.deepStrictEqual([ids({ docQ: 'conformita' }), ids({ docCat: 'contratti' }), ids({ docAnno: '2024' }), ids({ docQ: 'gas', docAnno: '2024' })], [[2, 1], [3], [1], []]);
+  });
+  it('nuovo: nasce riservato e senza aprire il file; servono file, titolo e date sensate', async () => {
+    const app = mk();
+    assert.ok(/id="doc-vede-admin" value="admin" checked/.test(app.renderModalDocumento(null)));
+    let s = scheda(app, null);
+    await s.salva();
+    assert.match(s.el['doc-err'].textContent, /file/);
+    app.__get('state').pendingFiles = [f(70)];
+    for (const [v, atteso] of [[{ 'doc-titolo': '' }, /titolo/], [{ 'doc-data': '' }, /data/], [{ 'doc-fine': '2026-12-31' }, /validità/]]) {
+      s = scheda(app, null, v); await s.salva(); assert.match(s.el['doc-err'].textContent, atteso);
+    }
+    assert.deepStrictEqual(app.passi, []);
+    await scheda(app, null).salva();
+    const r = app.__get('state').documenti[0];
+    assert.deepStrictEqual([r.riservato, r.allegati[0].id, r.fornitoreId, app.passi.join()], [true, 70, 5, 'scheda']);
+    assert.strictEqual(app.domande.length, 0);
+  });
+  it('mostrare a tutti: conferma, prima la scheda e poi i file; rendere riservato: prima i file', async () => {
+    const app = mk([d(1, { allegati: [f(10), f(11)] })]);
+    await scheda(app, { id: 1 }, {}, true).salva();
+    assert.match(app.domande[0], /a tutto il condominio[\s\S]*versioni precedenti/);
+    assert.deepStrictEqual(app.passi, ['scheda', 'apre 10', 'apre 11']);
+    app.passi.length = 0;
+    await scheda(app, { id: 1 }).salva();
+    assert.deepStrictEqual(app.passi, ['chiude 10', 'chiude 11', 'scheda']);
+    assert.strictEqual(app.__get('state').documenti[0].riservato, true);
+  });
+  it('se qualcosa si ferma a metà il file non resta aperto su una scheda riservata', async () => {
+    const cond = [d(1, { riservato: false })];
+    let app = mk(cond, ADMIN, { guasti: { 'chiude 10': 'storage/unknown' } });
+    await scheda(app, { id: 1 }).salva();
+    assert.ok(!app.passi.includes('scheda') && app.__alerts.some((m) => /rimasto com'era/.test(m)));
+    app = mk(cond, ADMIN, { guasti: { 'chiude 10': 'storage/object-not-found' } });
+    await scheda(app, { id: 1 }).salva();
+    assert.ok(app.passi.includes('scheda'), 'un file che non c\'è più non blocca');
+    app = mk(cond, ADMIN, { salva: false });
+    await scheda(app, { id: 1 }).salva();
+    assert.deepStrictEqual(app.passi, ['chiude 10', 'scheda', 'apre 10'], 'scheda ancora condivisa sul server: il file si riapre');
+    app = mk(cond, ADMIN, { salva: false, server: { ...cond[0], riservato: true } });
+    await scheda(app, { id: 1 }).salva();
+    assert.deepStrictEqual(app.passi, ['chiude 10', 'scheda'], 'resa riservata da un altro: il file resta chiuso');
+    app = mk([d(1)], ADMIN, { guasti: { 'apre 10': 'storage/unknown' } });
+    await scheda(app, { id: 1 }, {}, true).salva();
+    assert.ok(app.__alerts.some((m) => /non riescono ancora ad aprire/.test(m)));
+  });
+  it('nuova versione: la vecchia resta con le sue date; salvataggio rifiutato: il file nuovo si cancella', async () => {
+    const prima = d(1, { validoFino: '2027-03-01', allegati: [f(10), { ...f(11), data: '2025-03-01' }] });
+    let app = mk([prima]);
+    app.__get('state').pendingFiles = [f(12)];
+    await scheda(app, { ...prima, nuovaVersione: true }).salva();
+    const r = app.__get('state').documenti[0];
+    assert.strictEqual(JSON.stringify(r.allegati.map((a) => [a.id, a.data || ''])), JSON.stringify([[12, ''], [10, '2026-03-01'], [11, '2025-03-01']]));
+    assert.deepStrictEqual([r.allegati[1].validoFino, r.data, r.validoFino, 'nuovaVersione' in r], ['2027-03-01', '2027-01-02', '', false]);
+    app = mk([prima], ADMIN, { salva: false });
+    app.__get('state').pendingFiles = [f(12)];
+    await scheda(app, { ...prima, nuovaVersione: true }).salva();
+    assert.deepStrictEqual(app.passi, ['scheda', 'cancella 12']);
+  });
+  it('fine validità: propone la scadenza; se il documento è riservato avvisa e non passa il fornitore; niente doppioni', async () => {
+    const fine = { 'doc-fine': '2027-12-31' };
+    let app = mk([d(1)]);
+    await scheda(app, { id: 1 }, fine).salva();
+    let m = app.__get('state').modal;
+    assert.match(app.domande[0], /tutto il condominio: prima di salvare controlla il titolo/);
+    assert.deepStrictEqual([m.type, m.data.titolo, m.data.data, m.data.tipo, m.data.fornitoreId, m.data.id], ['scadenza', 'Polizza', '2027-12-31', 'assicurazione', null, undefined]);
+    assert.ok(app.renderModalScadenza(m.data).includes('riservato agli amministratori') && !app.renderModalScadenza(null).includes('sc-riservato'));
+    app = mk([d(1)]); app.__get('state').scadenze = [{ id: 8, titolo: 'polizza', data: '2027-01-31', edificioId: 1 }];
+    await scheda(app, { id: 1 }, fine).salva();
+    m = app.__get('state').modal;
+    assert.deepStrictEqual([m.data.id, m.data.data], [8, '2027-12-31'], 'apre quella che c\'è');
+    app = mk([d(1, { validoFino: '2027-12-31' })]);
+    await scheda(app, { id: 1 }, fine).salva();
+    assert.strictEqual(app.domande.length, 0, 'fine validità non cambiata');
+  });
+  it('ripristino di un backup: i file si riallineano alle schede; un file mancante non conta, un errore sì', async () => {
+    const docs = [d(1), d(2, { riservato: false }), d(3, { riservato: false })];
+    const app = mk(docs, ADMIN, { guasti: { 'apre 30': 'storage/object-not-found' } });
+    assert.strictEqual(await app.allineaFileDocumenti(docs), true);
+    assert.deepStrictEqual(app.passi, ['chiude 10', 'apre 20', 'apre 30']);
+    assert.strictEqual(await mk(docs, ADMIN, { guasti: { 'chiude 10': 'storage/unknown' } }).allineaFileDocumenti(docs), false);
+  });
+  it('eliminare: prima la scheda e poi tutti i file; con la scheda rifiutata i file restano', async () => {
+    for (const [salva, atteso] of [[true, ['scheda', 'cancella 10', 'cancella 11']], [false, ['scheda']]]) {
+      const app = mk([d(1, { allegati: [f(10), f(11)] })], ADMIN, { salva });
+      const b = { dataset: { delDocumento: '1' } };
+      app.document.getElementById = () => null;
+      app.document.querySelectorAll = (s) => s === '[data-del-documento]' ? [b] : [];
+      app.bindAzioniDocumenti();
+      await b.onclick();
+      assert.deepStrictEqual(app.passi, atteso);
+    }
+  });
+  it('lettura negata: l\'app parte lo stesso e la pagina lo dice', async () => {
+    const app = mk();
+    app._fb = { db: {}, collection: (_d, ...p) => p.join('/'), query: (c) => c, where: () => 0, getDocs: async (c) => { if (/documents/.test(c)) throw new Error('negato'); return { docs: [] }; } };
+    const r = await app.leggiRecordEdifici(MARTA, [{ id: 1 }]);
+    assert.strictEqual(r.documentiNonLetti, true);
+    app.fbApplicaBuildings({ edifici: [], docsEdifici: [], ...r });
+    assert.ok(app.renderDocumenti().includes('non sono stati caricati'));
   });
 });
 
