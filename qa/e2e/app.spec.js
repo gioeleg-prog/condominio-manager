@@ -720,9 +720,24 @@ test.describe('Avvisi automatici (modifica i dati)', () => {
     await card.getByRole('button', { name: 'Mostra esito' }).click();
     await expect(card).toContainText('Nessun controllo eseguito finora');
     await card.locator('#ops-prova-avvisi').click();
-    await expect(page.locator('.avviso-ok')).toContainText('Email di prova inviata a 1 indirizzo');
-    await expect(page.locator('.avviso-ok')).toContainText('Nessun backup automatico registrato');
+    // Due problemi (backup e copia dei file mai eseguiti): il messaggio è lungo e si apre in una finestra, non nel riquadro in basso.
+    const esito = page.getByRole('dialog');
+    await expect(esito).toContainText('Email di prova inviata a 1 indirizzo');
+    await expect(esito).toContainText('Nessun backup automatico registrato');
+    await expect(esito).toContainText('Copia dei file mai eseguita');
+    await esito.getByRole('button', { name: 'Ho capito' }).click();
     await expect(card).toContainText('Ultimo controllo (prova)');
+    // Backup e copia dei file: l'esito si legge nella stessa scheda.
+    await page.evaluate(async () => {
+      const { db, doc, setDoc } = window._fb;
+      await setDoc(doc(db, 'appSettings', 'backupStatus'), { ok: true, at: new Date(), docs: 5, sizeKB: 1, file: 'backups/prova.json', drive: { ok: true, file: 'prova.json.gz', sizeKB: 1 } });
+      await setDoc(doc(db, 'appSettings', 'fileBackupStatus'), { ok: true, configurata: true, at: new Date(), totale: 12, totaleMB: 3.4, copiati: 2, errori: 0, rimasti: 4, segnati: 0, inAttesa: 1, liberoMB: 10240 });
+    });
+    const backup = page.locator('.card', { has: page.locator('h4', { hasText: 'Backup automatico' }) });
+    await backup.getByRole('button', { name: 'Mostra esito' }).click();
+    await expect(backup).toContainText('2 nuovi copiati');
+    await expect(backup).toContainText('4 file ancora da copiare');
+    if (process.env.FOTO) await backup.screenshot({ path: process.env.FOTO });
   });
 });
 
