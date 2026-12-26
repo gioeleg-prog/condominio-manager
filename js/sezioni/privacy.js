@@ -41,7 +41,7 @@ L'accettazione di questa informativa al primo accesso è una **presa visione**, 
 [Il servizio usa infrastrutture di Google, che può trattare dati anche fuori dall'UE; il trasferimento avviene sulla base delle garanzie previste (decisione di adeguatezza / clausole contrattuali standard). Completare dopo la verifica delle impostazioni del progetto.]
 
 ## Per quanto tempo
-[Indicare i tempi: per esempio, i dati contabili per il periodo previsto dalla legge; i dati di chi lascia il condominio fino a quando servono per i rendiconti degli anni in cui ha partecipato; i registri tecnici per x mesi.] Chi viene archiviato non può più accedere, ma i suoi movimenti restano nello storico contabile.
+[Indicare i tempi: per esempio, i dati contabili per il periodo previsto dalla legge; i dati di chi lascia il condominio fino a quando servono per i rendiconti degli anni in cui ha partecipato; i registri tecnici per x mesi.] Chi viene archiviato non può più accedere, ma i suoi movimenti restano nello storico contabile. Le copie di sicurezza dei file allegati si conservano per 90 giorni dopo la cancellazione del file dall'applicazione.
 
 ## I tuoi diritti
 Puoi chiedere al titolare l'accesso ai tuoi dati, la rettifica, la cancellazione (nei limiti degli obblighi di conservazione), la limitazione, l'opposizione al trattamento fondato sul legittimo interesse e la portabilità. Alcuni dati (nickname, cellulare, preferenze di email e WhatsApp, email di accesso) li correggi da solo da "Il mio profilo". Per le altre richieste scrivi a gioele.g@gmail.com.

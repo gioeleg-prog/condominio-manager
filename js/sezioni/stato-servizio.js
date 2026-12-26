@@ -34,7 +34,7 @@ window.addEventListener('error', (e) => reportClientError(e.message, e.error?.st
 window.addEventListener('unhandledrejection', (e) => reportClientError('Promise: ' + (e.reason?.message || e.reason), e.reason?.stack));
 
 // Dati del pannello, caricati solo su richiesta del superAdmin.
-const ops = { backup: undefined, avvisi: undefined, audit: null, errors: null, loading: '', auditFilter: 'all' };
+const ops = { backup: undefined, file: undefined, avvisi: undefined, audit: null, errors: null, loading: '', auditFilter: 'all' };
 
 async function opsLoad(what) {
   const fb = window._fb;
@@ -44,6 +44,8 @@ async function opsLoad(what) {
     if (what === 'backup') {
       const s = await fb.getDoc(fb.doc(fb.db, 'appSettings', 'backupStatus'));
       ops.backup = s.exists() ? s.data() : null;
+      const f = await fb.getDoc(fb.doc(fb.db, 'appSettings', 'fileBackupStatus'));
+      ops.file = f.exists() ? f.data() : null;
     } else if (what === 'avvisi') {
       const s = await fb.getDoc(fb.doc(fb.db, 'appSettings', 'controlloServizio'));
       ops.avvisi = s.exists() ? s.data() : null;
@@ -132,6 +134,18 @@ function opsDriveHtml(d) {
   return `<div class="alert alert-danger" style="font-size:13px;margin-top:.5rem">⚠️ Copia su Google Drive NON riuscita: ${esc(d.error)}</div>`;
 }
 
+// Copia dei file caricati, sullo stesso Drive (functions/drive-file.js).
+function opsFileHtml(f) {
+  const riga = (tipo, testo) => `<div class="alert alert-${tipo}" style="font-size:13px;margin-top:.5rem">${testo}</div>`;
+  if (!f) return `<p class="hint" style="margin-top:.5rem">Copia dei file allegati: nessun esito ancora (parte ogni notte alle 3:20).</p>`;
+  if (f.configurata === false) return riga('warning', '⚠️ Copia dei file allegati non attiva: manca l\'autorizzazione del Drive.');
+  const q = (n, uno, molti) => `${esc(n)} ${n === 1 ? uno : molti}`;
+  if (!f.ok) return riga('danger', `⚠️ Copia dei file allegati NON riuscita (${esc(opsWhen(f.at))}): ${f.errori ? q(f.errori, 'operazione non riuscita', 'operazioni non riuscite') + ', ' + q(f.copiati, 'file copiato', 'file copiati') + '. ' : ''}${esc(f.error)}`);
+  return riga('success', `✅ Copia dei file allegati: <strong>${esc(opsWhen(f.at))}</strong> — ${q(f.totale, 'file nell\'app', 'file nell\'app')} (${esc(f.totaleMB)} MB), ${q(f.copiati, 'nuovo copiato', 'nuovi copiati')}, nella cartella "File Condominio" di notifichecondominio@.`
+      + (f.inAttesa ? ` Di ${q(f.inAttesa, 'file cancellato', 'file cancellati')} dall'app la copia resta 90 giorni.` : '') + (f.liberoMB != null ? ` Spazio libero sul Drive: ${esc((f.liberoMB / 1024).toLocaleString('it-IT', { maximumFractionDigits: 1 }))} GB.` : ''))
+    + (f.rimasti ? riga('warning', `⏳ ${q(f.rimasti, 'file ancora da copiare', 'file ancora da copiare')}: continua la prossima notte.`) : '');
+}
+
 function renderOpsSection() {
   if (!isSuperAdmin(state.user)) return '';
   const btn = (what, label) => `<button class="btn btn-secondary btn-sm" data-ops-load="${what}" ${ops.loading ? 'disabled' : ''}>${ops.loading === what ? 'Caricamento…' : label}</button>`;
@@ -143,12 +157,13 @@ function renderOpsSection() {
     : b === null ? `<div class="alert alert-warning" style="font-size:13px">Nessun backup automatico eseguito finora (il primo parte alle 3 di notte).</div>`
     : b.ok ? `<div class="alert alert-success" style="font-size:13px">✅ Ultimo backup: <strong>${esc(opsWhen(b.at))}</strong> — ${esc(b.docs)} documenti, ${esc(b.sizeKB)} KB (<code>${esc(b.file)}</code>). Si conservano 30 giorni di copie.</div>${opsDriveHtml(b.drive)}`
     : `<div class="alert alert-danger" style="font-size:13px">⚠️ Ultimo backup NON riuscito (${esc(opsWhen(b.at))}): ${esc(b.error)}</div>`;
+  const fileHtml = b === undefined ? '' : opsFileHtml(ops.file);
 
   // Avvisi automatici
   const a = ops.avvisi;
   const EMAIL_AVVISI = { 'inviata': 'email inviata', 'simulata': 'email simulata (ambiente di prova)', 'già inviata oggi': 'email già inviata oggi', 'già in invio': 'email in invio da un altro controllo',
     'nessun destinatario': 'nessun indirizzo a cui scrivere', 'errore': 'email NON partita' };
-  const avvisiHtml = `<p class="hint">Ogni mattina alle 7:30 un controllo verifica il backup notturno, gli errori dell'app e le email ai condomini non partite. Se trova un problema ti scrive, al massimo una volta al giorno.</p>`
+  const avvisiHtml = `<p class="hint">Ogni mattina alle 7:30 un controllo verifica il backup notturno, la copia dei file, gli errori dell'app e le email ai condomini non partite. Se trova un problema ti scrive, al massimo una volta al giorno.</p>`
     + (a === undefined ? '' : a === null ? `<div class="alert alert-warning" style="font-size:13px">Nessun controllo eseguito finora (il primo parte domattina alle 7:30).</div>`
     : a.ok ? `<div class="alert alert-success" style="font-size:13px">✅ Ultimo controllo${a.prova ? ' (prova)' : ''}: <strong>${esc(opsWhen(a.at))}</strong> — nessun problema${EMAIL_AVVISI[a.email] ? ', ' + esc(EMAIL_AVVISI[a.email]) : ''}.</div>`
     : `<div class="alert alert-${a.email === 'errore' ? 'danger' : 'warning'}" style="font-size:13px">⚠️ Ultimo controllo${a.prova ? ' (prova)' : ''}: <strong>${esc(opsWhen(a.at))}</strong> — ${esc((a.problemi || []).join('; '))}${EMAIL_AVVISI[a.email] ? ' · ' + esc(EMAIL_AVVISI[a.email]) : ''}.</div>`);
@@ -196,7 +211,7 @@ function renderOpsSection() {
 
   return `
     <div class="section-divider"><h3>🩺 Stato del servizio</h3></div>
-    <div class="card" style="margin-bottom:1rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">💾 Backup automatico</h4>${btn('backup', ops.backup === undefined ? 'Mostra esito' : 'Aggiorna')}</div>${backupHtml}</div>
+    <div class="card" style="margin-bottom:1rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">💾 Backup automatico</h4>${btn('backup', ops.backup === undefined ? 'Mostra esito' : 'Aggiorna')}</div>${backupHtml}${fileHtml}</div>
     <div class="card" style="margin-bottom:1rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">🔔 Avvisi automatici</h4><div style="display:flex;gap:.5rem;flex-wrap:wrap">${provaBtn}${btn('avvisi', ops.avvisi === undefined ? 'Mostra esito' : 'Aggiorna')}</div></div>${avvisiHtml}</div>
     <div class="card" style="margin-bottom:1rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">📜 Registro modifiche</h4>${btn('audit', ops.audit ? 'Aggiorna' : 'Mostra registro')}</div>${auditHtml}</div>
     <div class="card" style="margin-bottom:1.5rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">🐞 Errori segnalati</h4>${btn('errors', ops.errors ? 'Aggiorna' : 'Mostra errori')}</div>${errHtml}</div>`;

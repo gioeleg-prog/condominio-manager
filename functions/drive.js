@@ -44,14 +44,14 @@ async function accesso(cred, signal) {
   return (await json(r, 'Autorizzazione Google Drive')).access_token;
 }
 
-async function cartella(token, signal) {
+async function cartella(token, signal, nome = CARTELLA) {
   const auth = { Authorization: 'Bearer ' + token };
-  const q = encodeURIComponent(`name='${CARTELLA}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const q = encodeURIComponent(`name='${nome}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
   const trovate = await json(await fetch(`${API}/files?q=${q}&fields=files(id)&spaces=drive`, { headers: auth, signal }), 'Ricerca cartella');
   if (trovate.files?.length) return trovate.files[0].id;
   const nuova = await json(await fetch(`${API}/files?fields=id`, {
     method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, signal,
-    body: JSON.stringify({ name: CARTELLA, mimeType: 'application/vnd.google-apps.folder' }),
+    body: JSON.stringify({ name: nome, mimeType: 'application/vnd.google-apps.folder' }),
   }), 'Creazione cartella');
   return nuova.id;
 }
@@ -130,4 +130,4 @@ async function carica(cred, body, giorno, signal) {
   return { ok: true, configurata: true, file: caricato.name, sizeKB: Math.round(gz.length / 1024), rimossi, nonRimossi, error: null };
 }
 
-module.exports = { copiaSuDrive, tieniDaCancellare, CARTELLA };
+module.exports = { copiaSuDrive, tieniDaCancellare, CARTELLA, API, UPLOAD, json, accesso, cartella };
