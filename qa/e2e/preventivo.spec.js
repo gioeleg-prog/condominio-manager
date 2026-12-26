@@ -12,6 +12,19 @@ test('Prepara preventivo: bozza salvata, PDF, conferma e spese visibili solo dop
   await expect(page.locator('#pv-base')).toBeVisible();
   await page.locator('#pv-anno').selectOption(String(anno));
   await expect(page.locator('#pv-base')).toBeVisible();
+  // Una riga per categoria: due spese della luce con nomi diversi stanno insieme, si dividono e si riuniscono.
+  await page.evaluate(() => {
+    const luce = state.spese.find((s) => s.categoria === 'luce_comuni' && annoDi(s.data) === _prev.b.annoBase);
+    state.spese = [...state.spese, { ...luce, id: 'prova-enel', titolo: 'Enel' }]; render();
+  });
+  const totale = page.locator('#pv-riepilogo .pv-val').first(), prima0 = await totale.textContent();
+  await expect(page.locator('.pv-unite').first()).toContainText('Enel');
+  if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO, fullPage: true });
+  await page.locator('[data-pv-dividi="o|luce_comuni|*"]').click();
+  await expect(totale).toHaveText(prima0);
+  await page.locator('[data-pv-unisci="o|luce_comuni|*"]').click();
+  await expect(page.locator('[data-pv-dividi="o|luce_comuni|*"]')).toBeVisible();
+  await page.evaluate(() => { state.spese = state.spese.filter((s) => s.id !== 'prova-enel'); render(); });
   await page.locator('[data-pv-aggiungi="straordinaria"]').click();
   await page.locator('#pv-conferma').click();
   await expect(page.locator('body')).toContainText('Completa titolo e importo');

@@ -374,9 +374,12 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
     });
     it('AUD-03 un adminEdificio legge solo le voci del suo condominio e non può scrivere nel registro', async () => {
       const a = await as('admin1@qa.test');
+      // Voci proprie: quelle dei dati di prova le scrive il trigger, con un ritardo variabile.
+      for (const buildingId of ['1', '2']) await admin.collection('auditEvents').doc('aud03-' + buildingId).set({ type: 'record.updated', recordId: 'aud03', buildingId, at: new Date() });
       const reg = fs.collection(a.db, 'auditEvents');
       const sue = await fs.getDocs(fs.query(reg, fs.where('buildingId', '==', '1'), fs.orderBy('at', 'desc'), fs.limit(200)));
-      assert.ok(sue.size > 0 && sue.docs.every((d) => d.data().buildingId === '1'));
+      assert.ok(sue.docs.some((d) => d.id === 'aud03-1'), 'la voce del suo condominio non si legge');
+      assert.deepStrictEqual(sue.docs.filter((d) => d.data().buildingId !== '1').map((d) => d.id), []);
       assert.ok(await denied(fs.getDocs(reg)));
       assert.ok(await denied(fs.getDocs(fs.query(reg, fs.where('buildingId', '==', '2')))));
       assert.ok(await denied(fs.addDoc(reg, { type: 'falso', buildingId: '1' })));

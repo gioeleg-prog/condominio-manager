@@ -1,7 +1,8 @@
 // Preparazione guidata del preventivo di un anno (pulsante "🔮 Prepara preventivo" nel Bilancio).
 //  • Spese ORDINARIE: proposte da sole partendo dal consuntivo di un anno a scelta (di solito il
 //    precedente, ma anche più indietro se l'ultimo è stato particolare). Una spesa di quell'anno non
-//    ancora consuntivata conta con il suo preventivo, e la riga lo dice.
+//    ancora consuntivata conta con il suo preventivo, e la riga lo dice. Una riga per categoria
+//    ("Enel" e "Luce scale" sono la stessa voce), tranne "Altro"; una categoria si può dividere per titolo.
 //  • Spese STRAORDINARIE: mai riprese dagli anni passati, si inseriscono solo a mano.
 // La bozza sta in buildings/{b}/impostazioni/preventivoAAAA, che leggono e scrivono solo gli
 // amministratori: i condomini vedono le spese soltanto dopo "Conferma". Nella bozza si salvano le sole
@@ -32,6 +33,17 @@ function paroleVoce(titolo) {
 function chiaveVoce(s) {
   return (straordinaria(s) ? 's|' : 'o|') + (s.categoria || 'altro') + '|' + paroleVoce(s.titolo).join(' ');
 }
+// Categorie che l'amministratore ha scelto di tenere divise per titolo (nella bozza: { k: 'o|categoria|*', separa: true }).
+const voceCategoria = (categoria) => 'o|' + (categoria || 'altro') + '|*';
+function categorieDivise(b) {
+  return new Set(['o|altro|*', ...(b?.voci || []).filter(v => v.separa).map(v => v.k)]);
+}
+// Riga a cui appartiene una chiave: quella della sua categoria, se non è divisa. Le voci a mano e le straordinarie restano come sono.
+function rigaDellaChiave(k, divise) {
+  if (!String(k).startsWith('o|')) return k;
+  const cat = k.slice(0, k.lastIndexOf('|') + 1) + '*';
+  return divise.has(cat) ? k : cat;
+}
 // Titolo senza mesi, numeri e anni: "Luce scale gennaio 2026" → "Luce scale".
 function titoloVoce(s) {
   const buone = new Set(paroleVoce(s.titolo));
@@ -43,24 +55,27 @@ function spesePrevEdificio(anno) {
 }
 const valoreSpesa = (s) => importoNum(s.consuntivo) > 0 ? importoNum(s.consuntivo) : importoNum(s.preventivo);
 
-// Voci ordinarie di un anno, raggruppate: chiave → { titolo, totale, volte, aperte, cal, orig… }.
-function vociOrdinarie(anno) {
+// Voci ordinarie di un anno, raggruppate: chiave → { titolo, totale, volte, aperte, cal, orig, parti… }.
+function vociOrdinarie(anno, divise = categorieDivise()) {
   const voci = new Map();
   spesePrevEdificio(anno).filter(s => !straordinaria(s) && valoreSpesa(s) > 0)
     .sort((a, b) => String(a.data).localeCompare(String(b.data)))
     .forEach(s => {
-      const k = chiaveVoce(s);
-      const v = voci.get(k) || { k, totale: 0, volte: 0, aperte: 0, cal: [] };
+      const titolo = chiaveVoce(s), k = rigaDellaChiave(titolo, divise);
+      const v = voci.get(k) || { k, totale: 0, volte: 0, aperte: 0, cal: [], parti: new Map(), quote: new Set() };
       v.totale = cent2(v.totale + valoreSpesa(s));
       v.volte++;
       if (!(importoNum(s.consuntivo) > 0)) v.aperte = cent2(v.aperte + importoNum(s.preventivo));
       v.cal.push([String(s.data).slice(5, 10), valoreSpesa(s)]);
+      v.parti.set(titolo, titoloVoce(s));
+      v.quote.add(s.split?.length && ripartizioneAMano(s) ? JSON.stringify(s.split.filter(x => Number(x.perc) > 0).map(x => [String(x.id), Number(x.perc)]).sort()) : '');
       v.orig = s; v.titolo = titoloVoce(s); v.categoria = s.categoria || 'altro'; v.fornitoreId = s.fornitoreId || null; // l'ultima è la più aggiornata
       voci.set(k, v);
     });
-  // Al massimo una spesa al mese (es. pulizie settimanali): si sommano gli importi dello stesso mese.
+  // Al massimo una spesa al mese (es. pulizie settimanali, o due titoli uniti): si sommano gli importi dello stesso mese.
   voci.forEach(v => {
-    if (v.cal.length <= 12) return;
+    if (v.parti.size > 1) v.titolo = getCategorie().find(c => c.id === v.categoria)?.label || v.titolo;
+    if (v.cal.length <= 12 && v.parti.size < 2) return;
     const mesi = new Map();
     v.cal.forEach(([md, imp]) => { const m = md.slice(0, 2); const x = mesi.get(m); if (x) x[1] += imp; else mesi.set(m, [md, imp]); });
     v.cal = [...mesi.values()];
@@ -112,13 +127,14 @@ function ripartizioneVoce(orig, categoria, data) {
 // Tutto quello che serve alla pagina, al PDF e alla conferma.
 function componiPreventivo(anno, b) {
   const base = b.annoBase, altro = base === anno - 1 ? anno - 2 : anno - 1; // l'altro anno affiancato per confronto
-  const vBase = vociOrdinarie(base), vAltro = vociOrdinarie(altro);
+  const divise = categorieDivise(b), vBase = vociOrdinarie(base, divise), vAltro = vociOrdinarie(altro, divise);
   const scelte = new Map((b.voci || []).map(v => [v.k, v]));
   // Spese dell'anno già inserite nella pagina Spese: non si creano una seconda volta.
   const gia = new Map();
   spesePrevEdificio(anno).forEach(s => {
-    const k = s.preventivoVoce || chiaveVoce(s);
-    const g = gia.get(k) || { k, totale: 0, volte: 0, ultima: '', confermata: false, s };
+    const k = rigaDellaChiave(s.preventivoVoce || chiaveVoce(s), divise);
+    const g = gia.get(k) || { k, totale: 0, volte: 0, ultima: '', confermata: false, s, titoli: new Set() };
+    g.titoli.add(chiaveVoce(s));
     g.totale = cent2(g.totale + (importoNum(s.preventivo) || importoNum(s.consuntivo))); g.volte++;
     if (s.data > g.ultima) g.ultima = s.data;
     if (s.preventivoVoce) g.confermata = true;
@@ -126,7 +142,7 @@ function componiPreventivo(anno, b) {
   });
   const righe = [];
   const aggiungi = (r) => {
-    const g = gia.get(r.k) || (r.manuale ? gia.get(chiaveVoce({ tipoSpesa: r.tipo, categoria: r.categoria, titolo: r.titolo })) : null);
+    const g = gia.get(r.k) || (r.manuale ? [...gia.values()].find(x => x.titoli.has(chiaveVoce({ tipoSpesa: r.tipo, categoria: r.categoria, titolo: r.titolo }))) : null);
     if (g) gia.delete(g.k);
     r.gia = g ? g.totale : 0;
     // Completa: creata da una conferma, oppure inserita per tutte le volte dell'anno di partenza.
@@ -146,6 +162,7 @@ function componiPreventivo(anno, b) {
       aMano: s.importo != null, importo: s.importo != null ? cent2(s.importo) : cent2(v.totale * (1 + perc / 100)), avvisi: [] };
     const nAltro = vAltro.get(v.k)?.volte || 0;
     if (v.aperte) r.avvisi.push(`${fmt(v.aperte)} non ancora a consuntivo nel ${base}: conta il preventivo`);
+    if (v.quote.size > 1) r.avvisi.push('Le spese unite qui non sono divise tutte allo stesso modo tra i condomini: vale la ripartizione dell\'ultima. Se non va bene, dividi la riga');
     if (vAltro.size && !a) r.avvisi.push(`Solo nel ${base}, non nel ${altro}: si ripeterà?`);
     else if (a && Math.abs(v.totale - a) / a > 0.25) r.avvisi.push(`Nel ${base} ${v.totale > a ? 'molto più alta' : 'molto più bassa'} del ${altro}`);
     if (base < anno && nAltro > v.volte && v.volte < 12) r.avvisi.push(`${v.volte} ${v.volte === 1 ? 'spesa' : 'spese'} nel ${base}, ${nAltro} nel ${altro}: ne manca qualcuna?`);
@@ -166,7 +183,7 @@ function componiPreventivo(anno, b) {
   const somma = (f, campo = 'importo') => cent2(tutte.filter(f).reduce((a, r) => a + r[campo], 0));
   const ord = (r) => r.tipo === 'ordinaria', dentro = (r) => r.inclusa;
   const spese = righe.filter(r => r.daCreare > 0).flatMap(r => speseDellaVoce(anno, r));
-  return { anno, base, altro, righe: tutte, spese,
+  return { anno, base, altro, divise, righe: tutte, spese,
     totOrd: somma(r => ord(r) && dentro(r)), totStr: somma(r => !ord(r) && dentro(r)), totale: somma(dentro),
     totBase: somma(ord, 'base'), totAltro: cent2([...vAltro.values()].reduce((a, v) => a + v.totale, 0)),
     // Ordinarie dell'altro anno che nell'anno di partenza non ci sono: solo un promemoria.
@@ -269,6 +286,17 @@ function differenzaPrev(ora, prima) {
 }
 function percRiga(r) { return r.base ? Math.round((r.importo / r.base - 1) * 1000) / 10 : ''; }
 
+// Riga che unisce più titoli: li elenca e permette di dividerli; riga di una categoria divisa: permette di riunirla.
+// Con spese dell'anno già inserite non si tocca più, per non crearle due volte.
+function uniteODivise(r, c) {
+  if (r.manuale || r.soloLettura || r.tipo !== 'ordinaria') return '';
+  const nomi = [...r.parti.values()], cat = voceCategoria(r.categoria), sorelle = c.righe.filter(x => x.tipo === r.tipo && !x.manuale && x.categoria === r.categoria);
+  const fermo = sorelle.some(x => x.gia || x.completa);
+  if (nomi.length > 1) return `<div class="pv-unite">Unisce: ${nomi.map(n => esc(n)).join(', ')}${fermo ? '' : ` <button type="button" class="btn btn-secondary btn-sm" data-pv-dividi="${esc(cat)}" aria-label="Dividi ${esc(r.titolo)}">Dividi</button>`}</div>`;
+  if (c.divise.has(cat) && r.categoria !== 'altro' && !fermo && sorelle.length > 1 && sorelle[0] === r) return `<div class="pv-unite"><button type="button" class="btn btn-secondary btn-sm" data-pv-unisci="${esc(cat)}">Unisci le ${sorelle.length} righe di questa categoria</button></div>`;
+  return '';
+}
+
 function rigaPreventivo(r, c) {
   const k = esc(r.k), nome = esc(r.titolo || 'voce nuova'), cat = getCategorie().find(x => x.id === r.categoria);
   const fermo = r.completa;
@@ -284,6 +312,7 @@ function rigaPreventivo(r, c) {
         <span><strong>${nome}</strong> <small>${esc(cat?.label || r.categoria || '')}</small></span></label>`}
       ${fermo ? '<div class="pv-avviso pv-ok">✓ Già inserita: si cambia dalla pagina Spese</div>'
         : r.gia ? `<div class="pv-avviso pv-ok">Già inseriti ${fmt(r.gia)}: la conferma aggiunge solo il resto</div>` : ''}
+      ${uniteODivise(r, c)}
       ${r.avvisi.map(a => `<div class="pv-avviso">⚠ ${esc(a)}</div>`).join('')}
       ${fermo ? '' : `<input type="text" class="pv-motivo" data-pv="motivo" maxlength="300" value="${esc(r.motivo)}" placeholder="Motivo o nota (compare nel PDF)" aria-label="Motivo per ${nome}">`}
     </td>
@@ -410,6 +439,9 @@ function bindAzioniPreventivo() {
     p.b.manuali = [...p.b.manuali, { id, tipo, titolo: '', categoria: tipo === 'ordinaria' ? 'altro' : cat, importo: 0, cadenza: 'u06', motivo: '' }];
     cambiata(true);
     document.querySelector(`[data-focus-key="pv-t-${id}"]`)?.focus();
+  }; });
+  document.querySelectorAll('[data-pv-dividi],[data-pv-unisci]').forEach(btn => { btn.onclick = () => {
+    scegliVoce(p.b, btn.dataset.pvDividi || btn.dataset.pvUnisci, { separa: btn.dataset.pvDividi ? true : undefined }); cambiata(true);
   }; });
   document.querySelectorAll('[data-prev-riga]').forEach(tr => {
     const k = tr.dataset.prevRiga, man = p.b.manuali.find(m => m.id === k);

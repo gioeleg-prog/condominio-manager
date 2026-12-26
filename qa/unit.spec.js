@@ -4392,10 +4392,48 @@ describe('UNIT — prepara preventivo', () => {
     assert.strictEqual(c.totStr, 500);
     assert.ok(!c.spese.some((s) => s.titolo === 'Antincendio'));
   });
-  it('possibile doppione: stessa categoria con un altro nome, segnalato ma non deciso dall\'app', () => {
+  it('una riga per categoria: titoli diversi uniti, totale sommato, un pagamento al mese come nell\'anno di partenza', () => {
+    const app = base([...STORICO, o(22, `${Y}-01-28`, 'Enel', 'luce_comuni', '', '40'), o(23, `${Y}-10-05`, 'Enel ottobre', 'luce_comuni', '', '30')]), x = b(app);
+    const c = app.componiPreventivo(N, x), luce = c.righe.filter((r) => r.categoria === 'luce_comuni');
+    assert.strictEqual(luce.map((r) => r.titolo + '=' + r.importo).join(), 'Luce parti comuni=220.01');
+    assert.strictEqual(c.spese.filter((s) => s.categoria === 'luce_comuni').map((s) => s.data + ' ' + s.preventivo).sort().join(), `${N}-01-20 140,${N}-07-20 50.01,${N}-10-05 30`);
+    assert.ok(app.tabellaPreventivo('ordinaria', c).includes('Unisce: Luce, Enel'));
+    // divisa: due righe, stesso totale; riunita torna com'era
+    app.scegliVoce(x, luce[0].k, { separa: true });
+    const d = app.componiPreventivo(N, x);
+    assert.strictEqual(d.righe.filter((r) => r.categoria === 'luce_comuni').map((r) => r.titolo + '=' + r.importo).sort().join(), 'Enel=70,Luce=150.01');
+    assert.strictEqual(d.totale, c.totale);
+    assert.ok(app.tabellaPreventivo('ordinaria', d).includes('data-pv-unisci'));
+    app.scegliVoce(x, luce[0].k, { separa: undefined });
+    assert.strictEqual(x.voci.length, 0);
+  });
+  it('riga unita: dopo la conferma niente doppioni, né se le spese erano state create con le righe divise', () => {
+    const storico = [...STORICO, o(22, `${Y}-01-28`, 'Enel', 'luce_comuni', '', '40')];
+    for (const separa of [undefined, true]) {
+      const app = base(storico), x = b(app);
+      if (separa) app.scegliVoce(x, 'o|luce_comuni|*', { separa });
+      const c = app.componiPreventivo(N, x);
+      app.__get('state').spese = [...storico, ...c.spese];
+      for (const y of [x, b(app)]) { const dopo = app.componiPreventivo(N, y); assert.strictEqual(dopo.spese.length, 0); assert.strictEqual(dopo.totale, c.totale); }
+      assert.ok(!app.tabellaPreventivo('ordinaria', app.componiPreventivo(N, x)).includes('data-pv-dividi'), 'già in Spese: non si divide più');
+    }
+  });
+  it('"Altro" resta diviso per titolo; ripartizioni a mano diverse nella stessa riga sono segnalate', () => {
+    const app = base([o(1, `${Y}-03-10`, 'Antenna', 'altro', '', '10'), o(2, `${Y}-04-10`, 'Cancelleria', 'altro', '', '20'),
+      o(3, `${Y}-03-10`, 'Contatore A', 'acqua', '', '100', { split: [{ id: 101, perc: 70 }, { id: 102, perc: 30 }] }), o(4, `${Y}-04-10`, 'Contatore B', 'acqua', '', '100', { split: [{ id: 101, perc: 20 }, { id: 103, perc: 80 }] })]);
+    const c = app.componiPreventivo(N, b(app));
+    assert.strictEqual(c.righe.map((r) => r.titolo).sort().join(), 'Acqua,Antenna,Cancelleria');
+    assert.ok(c.righe.find((r) => r.titolo === 'Acqua').avvisi.some((a) => a.includes('dividi la riga')));
+  });
+  it('spesa dell\'anno con un altro nome nella stessa categoria: è la stessa voce, non si somma', () => {
     const app = base([...STORICO, o(22, `${N}-02-01`, 'Impresa Rossi', 'pulizie', '85', '')]), c = app.componiPreventivo(N, b(app));
-    assert.ok(c.righe.find((r) => r.titolo === 'Pulizie').avvisi.some((a) => a.includes('Impresa Rossi')));
-    assert.strictEqual(c.totOrd, 315.01);
+    assert.strictEqual(c.totOrd, 235.01);
+    assert.ok(!c.spese.some((s) => s.categoria === 'pulizie'));
+    // con la categoria divisa restano due voci: segnalato, non deciso dall'app
+    const x = b(app); app.scegliVoce(x, 'o|pulizie|*', { separa: true });
+    const d = app.componiPreventivo(N, x);
+    assert.ok(d.righe.find((r) => r.titolo === 'Pulizie').avvisi.some((a) => a.includes('Impresa Rossi')));
+    assert.strictEqual(d.totOrd, 315.01);
   });
   it('ripartizione a mano ripresa e adattata a un subentro; altrimenti parti uguali tra chi c\'è', () => {
     const app = base([o(1, `${Y}-03-10`, 'Acqua', 'acqua', '', '100', { split: [{ id: 101, perc: 70 }, { id: 102, perc: 30 }] }), o(2, `${Y}-03-10`, 'Pulizie', 'pulizie', '', '90')]);
