@@ -158,7 +158,7 @@ function componiPreventivo(anno, b) {
     const s = scelte.get(v.k) || {};
     const a = vAltro.get(v.k)?.totale || 0;
     const perc = s.perc ?? (b.aumento || 0);
-    const r = { ...v, tipo: 'ordinaria', manuale: false, base: v.totale, altro: a, inclusa: s.inclusa !== false, motivo: s.motivo || '', cadenza: s.cadenza || 'come',
+    const r = { ...v, tipo: 'ordinaria', manuale: false, base: v.totale, altro: a, inclusa: s.inclusa !== false, motivo: s.motivo || '', cadenza: s.cadenza || 'come', singoli: s.singoli,
       aMano: s.importo != null, importo: s.importo != null ? cent2(s.importo) : cent2(v.totale * (1 + perc / 100)), avvisi: [] };
     const nAltro = vAltro.get(v.k)?.volte || 0;
     if (v.aperte) r.avvisi.push(`${fmt(v.aperte)} non ancora a consuntivo nel ${base}: conta il preventivo`);
@@ -169,7 +169,7 @@ function componiPreventivo(anno, b) {
     aggiungi(r);
   });
   (b.manuali || []).forEach(m => aggiungi({ k: m.id, titolo: m.titolo || '', categoria: m.categoria, tipo: m.tipo, manuale: true, base: 0, altro: 0, volte: 0, inclusa: true,
-    importo: cent2(m.importo), motivo: m.motivo || '', cadenza: m.cadenza || 'u06', orig: null, fornitoreId: null, avvisi: [] }));
+    importo: cent2(m.importo), motivo: m.motivo || '', cadenza: m.cadenza || 'u06', singoli: m.singoli, orig: null, fornitoreId: null, avvisi: [] }));
   // Quello che c'è già in Spese e non corrisponde a nessuna riga: conta nel totale, in sola lettura.
   const inserite = [...gia.values()].map(g => ({ k: g.k, titolo: titoloVoce(g.s), categoria: g.s.categoria, tipo: straordinaria(g.s) ? 'straordinaria' : 'ordinaria',
     base: 0, altro: vAltro.get(g.k)?.totale || 0, importo: g.totale, motivo: '', inclusa: true, completa: true, soloLettura: true, daCreare: 0, avvisi: [] }));
@@ -190,13 +190,26 @@ function componiPreventivo(anno, b) {
     mancanti: [...vAltro.values()].filter(v => !vBase.has(v.k)).map(v => ({ titolo: v.titolo, totale: v.totale })) };
 }
 
-// Le spese (solo preventivo) che la conferma creerà per una riga.
-function speseDellaVoce(anno, r) {
+// Date e importi delle singole spese di una riga: li mostra la pagina e li crea la conferma, quindi coincidono sempre.
+// Gli importi ritoccati a mano (r.singoli) fanno da pesi: se poi cambia il totale, le proporzioni restano.
+// Valgono solo per le date su cui sono stati scritti: con un'altra cadenza si torna alla divisione automatica.
+function singoliAMano(date, singoli) {
+  return Array.isArray(singoli) && singoli.length === date.length && singoli.every((x, i) => x?.data === date[i].data && Number(x.importo) >= 0)
+    && singoli.some(x => Number(x.importo) > 0);
+}
+function singoleSpese(anno, r) {
   let date = calendarioVoce(anno, r.cadenza, r.cal);
+  if (singoliAMano(date, r.singoli)) date = date.map((d, i) => ({ data: d.data, peso: Number(r.singoli[i].importo) }));
   // Una parte è già inserita: il resto va sulle date successive, senza raddoppiare i mesi già presenti.
   if (r.gia > 0) { const dopo = date.filter(d => d.data > r.ultima); date = dopo.length ? dopo : [{ data: r.ultima, peso: 1 }]; }
+  if (!date.some(d => d.peso > 0)) date = date.map(d => ({ ...d, peso: 1 })); // mai perdere un importo perché le date rimaste sono a zero
   const importi = dividiImporto(r.daCreare, date.map(d => d.peso));
-  const righe = date.map((d, i) => ({ data: d.data, importo: importi[i] })).filter(x => x.importo > 0);
+  return date.map((d, i) => ({ data: d.data, importo: importi[i] }));
+}
+
+// Le spese (solo preventivo) che la conferma creerà per una riga.
+function speseDellaVoce(anno, r) {
+  const righe = singoleSpese(anno, r).filter(x => x.importo > 0);
   const gruppo = righe.length > 1 ? newId() : null;
   return righe.map(x => ({ id: newId(), titolo: r.titolo, descrizione: r.motivo || '', categoria: r.categoria, tipoSpesa: r.tipo, preventivo: String(x.importo), consuntivo: '',
     data: x.data, allegati: [], fornitoreId: r.fornitoreId || null, edificioId: state.edificioAttivo, ricorrente: false, frequenza: null, ricorrenzaFine: '', ricGruppoId: gruppo,
@@ -320,8 +333,35 @@ function rigaPreventivo(r, c) {
     <td class="pv-num" data-etichetta="${c.base}">${r.base ? fmtN(r.base) : '—'}</td>` : ''}
     <td class="pv-num" data-etichetta="${c.anno}">${fermo ? fmtN(r.importo) : `<input type="number" inputmode="decimal" min="0" step="0.01" data-pv="importo" value="${r.importo || ''}" aria-label="Importo ${c.anno} di ${nome}">`}</td>
     ${r.tipo === 'ordinaria' ? `<td class="pv-num" data-etichetta="Variazione %">${r.manuale || !r.base ? '—' : fermo ? percRiga(r) + '%' : `<input type="number" step="0.1" min="-100" max="1000" data-pv="perc" value="${percRiga(r)}" aria-label="Variazione percentuale di ${nome}">`}</td>` : ''}
-    <td data-etichetta="Quando">${fermo ? '—' : `<select data-pv="cadenza" aria-label="Quando si paga ${nome}">${cadenze.map(([v, t]) => `<option value="${v}" ${v === r.cadenza ? 'selected' : ''}>${v === 'come' ? `Come nel ${c.base} · ${r.cal.length}×` : t}</option>`).join('')}</select>`}</td>
+    <td data-etichetta="Quando">${fermo ? '—' : `<select data-pv="cadenza" aria-label="Quando si paga ${nome}">${cadenze.map(([v, t]) => `<option value="${v}" ${v === r.cadenza ? 'selected' : ''}>${v === 'come' ? `Come nel ${c.base} · ${r.cal.length}×` : t}</option>`).join('')}</select>${quandoVoce(r, c)}`}</td>
   </tr>`;
+}
+
+// Sotto il menu "Quando": quante spese nasceranno e di quanto. Con importi uguali si cambia la cifra di ognuna,
+// altrimenti (o nell'elenco per data) una per una. Con una parte già in Spese si mostra soltanto.
+function volteVoce(r, c) {
+  if (r.completa || !r.inclusa || !(r.daCreare > 0)) return '';
+  const tutte = singoleSpese(c.anno, r), spese = tutte.filter(x => x.importo > 0), n = spese.length;
+  if (n < 2 && tutte.length < 2) return '';
+  const imp = spese.map(x => x.importo), min = Math.min(...imp), max = Math.max(...imp), uguali = max - min < 0.015;
+  if (uguali && n === tutte.length && !r.gia) {
+    return `<label>${n} spese da <input type="number" inputmode="decimal" min="0" step="0.01" data-pv-ognuna="${n}" value="${min}" aria-label="Importo di ogni spesa di ${esc(r.titolo || 'voce nuova')}"> €</label>`;
+  }
+  return `${n} ${n === 1 ? 'spesa' : 'spese'}${r.gia ? ' da aggiungere' : ''}, ${uguali ? (n === 1 ? 'di ' : 'ognuna di ') + fmt(min) : `da ${fmt(min)} a ${fmt(max)}`}`;
+}
+function dateVoce(r, c) {
+  if (r.completa || !r.inclusa || !(r.daCreare > 0)) return '';
+  const spese = singoleSpese(c.anno, r);
+  if (spese.length < 2) return '';
+  const aMano = !r.gia && singoliAMano(calendarioVoce(c.anno, r.cadenza, r.cal), r.singoli);
+  return spese.map((x, i) => `<label><span>${esc(dataItaliana(x.data))}</span>${r.gia ? `<strong>${fmtN(x.importo)}</strong>`
+    : `<input type="number" inputmode="decimal" min="0" step="0.01" data-pv-singola="${i}" value="${x.importo}" aria-label="Importo del ${esc(dataItaliana(x.data))} di ${esc(r.titolo || 'voce nuova')}">`}</label>`).join('')
+    + (aMano ? '<button type="button" class="btn btn-secondary btn-sm" data-pv-ridividi>↺ Dividi di nuovo da sola</button>' : '');
+}
+function quandoVoce(r, c) {
+  if (r.completa) return '';
+  const date = dateVoce(r, c);
+  return `<div class="pv-volte">${volteVoce(r, c)}</div><details class="pv-date" ${date ? '' : 'hidden'}><summary>Importi per data</summary><div class="pv-elenco">${date}</div></details>`;
 }
 
 function tabellaPreventivo(tipo, c) {
@@ -381,7 +421,7 @@ function renderPreventivo() {
         <select id="pv-base">${anni.map(a => `<option value="${a}" ${a === b.annoBase ? 'selected' : ''}>${a}</option>`).join('')}</select></div>
       <div class="field"><label for="pv-aumento">Aumento generale delle ordinarie (%)</label>
         <input type="number" id="pv-aumento" step="0.1" min="-100" max="1000" value="${b.aumento || 0}"></div>
-      <p class="hint">Vale per le voci che non hai cambiato a mano.${b.voci.some(v => v.importo != null || v.perc != null) ? ' <button type="button" class="btn btn-secondary btn-sm" id="pv-azzera">↺ Torna agli importi proposti</button>' : ''}</p>
+      <p class="hint">Vale per le voci che non hai cambiato a mano.${b.voci.some(v => v.importo != null || v.perc != null || v.singoli) ? ' <button type="button" class="btn btn-secondary btn-sm" id="pv-azzera">↺ Torna agli importi proposti</button>' : ''}</p>
     </div>
     <div id="pv-riepilogo">${riepilogoPreventivo(c, b)}</div>
     ${tabellaPreventivo('ordinaria', c)}
@@ -427,11 +467,18 @@ function bindAzioniPreventivo() {
       tr.classList.toggle('pv-esclusa', !r.inclusa);
       const metti = (campo, v) => { const i = tr.querySelector(`[data-pv="${campo}"]`); if (i && i !== document.activeElement) i.value = v; };
       metti('importo', r.importo || ''); metti('perc', percRiga(r));
+      // Il riquadro in cui si sta scrivendo non si ridisegna: si aggiornano solo le altre cifre.
+      const volte = tr.querySelector('.pv-volte'), elenco = tr.querySelector('.pv-elenco');
+      if (!volte || !elenco) return;
+      const date = dateVoce(r, c), qui = document.activeElement;
+      if (!volte.contains(qui)) volte.innerHTML = volteVoce(r, c);
+      if (!elenco.contains(qui)) elenco.innerHTML = date;
+      elenco.parentElement.hidden = !date && !elenco.contains(qui);
     });
   };
   el('pv-base').onchange = (e) => { p.b.annoBase = Number(e.target.value); cambiata(true); };
   el('pv-aumento').oninput = (e) => { p.b.aumento = Math.min(1000, Math.max(-100, importoNum(e.target.value))); cambiata(); };
-  if (el('pv-azzera')) el('pv-azzera').onclick = () => { p.b.voci.forEach(v => scegliVoce(p.b, v.k, { importo: undefined, perc: undefined })); cambiata(true); };
+  if (el('pv-azzera')) el('pv-azzera').onclick = () => { p.b.voci.forEach(v => scegliVoce(p.b, v.k, { importo: undefined, perc: undefined, singoli: undefined })); cambiata(true); };
   el('pv-nota').oninput = (e) => { p.b.nota = e.target.value; p.sporca = true; el('pv-stato').textContent = 'Modifiche non salvate'; };
   document.querySelectorAll('[data-pv-aggiungi]').forEach(btn => { btn.onclick = () => {
     const tipo = btn.dataset.pvAggiungi, id = 'm' + newId();
@@ -445,14 +492,33 @@ function bindAzioniPreventivo() {
   }; });
   document.querySelectorAll('[data-prev-riga]').forEach(tr => {
     const k = tr.dataset.prevRiga, man = p.b.manuali.find(m => m.id === k);
-    const scrivi = (campi) => { if (man) Object.assign(man, campi); else scegliVoce(p.b, k, campi); };
+    const scrivi = (campi) => {
+      if (!man) { scegliVoce(p.b, k, campi); return; }
+      Object.assign(man, campi);
+      Object.keys(man).forEach(x => { if (man[x] === undefined) delete man[x]; }); // Firestore non accetta undefined
+    };
+    // Importi delle singole spese: il totale della voce diventa la loro somma.
+    const quando = tr.querySelector('.pv-date')?.parentElement;
+    if (quando) {
+      quando.addEventListener('input', (e) => {
+        const d = e.target.dataset, v = cent2(Math.max(0, importoNum(e.target.value)));
+        if (d.pvOgnuna) scrivi({ importo: cent2(v * Number(d.pvOgnuna)), perc: undefined, singoli: undefined });
+        else if (d.pvSingola) {
+          const r = componiPreventivo(anno, p.b).righe.find(x => String(x.k) === k);
+          const singoli = [...quando.querySelectorAll('[data-pv-singola]')].map((i, n) => ({ data: calendarioVoce(anno, r.cadenza, r.cal)[n].data, importo: cent2(Math.max(0, importoNum(i.value))) }));
+          scrivi({ singoli, importo: cent2(singoli.reduce((a, x) => a + x.importo, 0)), perc: undefined });
+        } else return;
+        cambiata();
+      });
+      quando.addEventListener('click', (e) => { if (e.target.closest('[data-pv-ridividi]')) { scrivi({ singoli: undefined }); e.target.blur(); cambiata(); } });
+    }
     tr.querySelectorAll('[data-pv]').forEach(i => {
       const campo = i.dataset.pv;
       if (campo === 'togli') i.onclick = () => { p.b.manuali = p.b.manuali.filter(m => m.id !== k); cambiata(true); };
       else if (campo === 'inclusa') i.onchange = () => { scrivi({ inclusa: i.checked ? undefined : false }); cambiata(); };
       else if (campo === 'importo') i.oninput = () => { scrivi({ importo: i.value === '' && !man ? undefined : cent2(Math.max(0, importoNum(i.value))), ...(man ? {} : { perc: undefined }) }); cambiata(); };
       else if (campo === 'perc') i.oninput = () => { scrivi({ perc: i.value === '' ? undefined : Math.min(1000, Math.max(-100, importoNum(i.value))), importo: undefined }); cambiata(); };
-      else if (i.tagName === 'SELECT') i.onchange = () => { scrivi({ [campo]: i.value }); cambiata(); };
+      else if (i.tagName === 'SELECT') i.onchange = () => { scrivi({ [campo]: i.value, ...(campo === 'cadenza' ? { singoli: undefined } : {}) }); cambiata(); };
       else i.oninput = () => { scrivi({ [campo]: i.value }); cambiata(); };
     });
   });

@@ -4617,6 +4617,42 @@ describe('UNIT — prepara preventivo', () => {
     assert.strictEqual(app.calendarioVoce(2027, 'm1').length, 12);
     assert.strictEqual(app.calendarioVoce(2027, 'u06')[0].data, '2027-06-15');
   });
+  it('importo delle singole spese: la pagina mostra ciò che la conferma crea, anche ritoccato a mano', () => {
+    // Otto pulizie irregolari per 700 €: "Ogni mese" ne fa dodici.
+    const importi = [90, 90, 90, 70, 90, 90, 90, 90];
+    const app = base(importi.map((x, i) => o(i + 1, `${Y}-${String(i + 1).padStart(2, '0')}-10`, 'Pulizie', 'pulizie', '', String(x))));
+    const x = b(app), k = app.componiPreventivo(N, x).righe[0].k;
+    const vedi = () => { const c = app.componiPreventivo(N, x), r = c.righe[0]; return { c, r, html: app.quandoVoce(r, c), tot: somma(c.spese), n: c.spese.length }; };
+    let v = vedi();
+    assert.ok(v.html.includes('8 spese, da ') && v.html.includes('data-pv-singola="7"') && !v.html.includes('data-pv-ognuna'), 'importi diversi');
+    app.scegliVoce(x, k, { cadenza: 'm1' }); v = vedi();
+    assert.strictEqual(v.n, 12); assert.strictEqual(v.tot, 700);
+    assert.ok(v.html.includes('12 spese da') && v.html.includes('data-pv-ognuna="12"') && v.html.includes('value="58.33"'), v.html);
+    // A mano: 100 a gennaio, 0 a febbraio, 50 negli altri mesi.
+    const date = app.calendarioVoce(N, 'm1');
+    app.scegliVoce(x, k, { singoli: date.map((d, i) => ({ data: d.data, importo: [100, 0][i] ?? 50 })), importo: 600 }); v = vedi();
+    assert.strictEqual(v.c.spese.map((s) => s.preventivo).join(), '100,50,50,50,50,50,50,50,50,50,50');
+    assert.ok(!v.c.spese.some((s) => s.data === `${N}-02-15`), 'data a zero: nessuna spesa');
+    assert.ok(v.html.includes('data-pv-ridividi') && v.html.includes('11 spese, da '));
+    app.scegliVoce(x, k, { importo: 1200 }); v = vedi();
+    assert.strictEqual(v.c.spese[0].preventivo, '200', 'cambiato il totale, le proporzioni restano'); assert.strictEqual(v.tot, 1200);
+    // Un'altra cadenza, o ritocchi non validi: divisione automatica, senza perdere nulla.
+    app.scegliVoce(x, k, { cadenza: 'm3' }); v = vedi();
+    assert.strictEqual(v.c.spese.map((s) => s.preventivo).join(), '300,300,300,300');
+    for (const singoli of [date.map((d) => ({ data: d.data, importo: 0 })), 'x', [null], date.map((d) => ({ data: d.data, importo: -5 }))]) {
+      app.scegliVoce(x, k, { cadenza: 'm1', singoli }); assert.strictEqual(vedi().tot, 1200); assert.strictEqual(vedi().n, 12);
+    }
+  });
+  it('importo delle singole spese con una parte già inserita: si aggiunge solo il resto, mai perso', () => {
+    const app = base([...[1, 2, 3].map((m) => o(m, `${Y}-0${m}-10`, 'Pulizie', 'pulizie', '', '100')), o(9, `${N}-01-10`, 'Pulizie', 'pulizie', '100', '')]);
+    const x = b(app); let c = app.componiPreventivo(N, x);
+    assert.strictEqual(c.spese.map((s) => s.data + '=' + s.preventivo).join(), `${N}-02-10=100,${N}-03-10=100`);
+    const html = app.quandoVoce(c.righe[0], c);
+    assert.ok(html.includes('2 spese da aggiungere') && !html.includes('<input'), html);
+    app.scegliVoce(x, c.righe[0].k, { singoli: [['01', 300], ['02', 0], ['03', 0]].map(([m, importo]) => ({ data: `${N}-${m}-10`, importo })), importo: 300 });
+    c = app.componiPreventivo(N, x);
+    assert.strictEqual(somma(c.spese), 200, 'date rimaste a zero: il resto non sparisce');
+  });
   it('pagina e documento: testo sempre protetto, quote che tornano, stato intatto dopo le rate indicative', () => {
     const male = '<img src=x onerror=alert(1)>';
     const app = base([...STORICO, o(30, `${Y}-02-02`, male, 'pulizie', '', '10')]);
