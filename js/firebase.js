@@ -1,6 +1,6 @@
 // Avvio di Firebase (modulo) ed esposizione delle funzioni all'app in window._fb.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
-import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp, writeBatch, deleteField, limit, arrayUnion }
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp, writeBatch, deleteField, limit, arrayUnion, where, startAfter }
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, reauthenticateWithCredential, EmailAuthProvider , sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup, linkWithPopup, linkWithCredential, verifyBeforeUpdateEmail }
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
@@ -30,7 +30,7 @@ const storage = getStorage(app);
 window._fb = {
   db, auth,
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  onSnapshot, query, orderBy, serverTimestamp, writeBatch, deleteField, limit, arrayUnion,
+  onSnapshot, query, orderBy, serverTimestamp, writeBatch, deleteField, limit, arrayUnion, where, startAfter,
   signInWithEmailAndPassword, signOut, onAuthStateChanged,
   updatePassword, reauthenticateWithCredential, EmailAuthProvider, sendPasswordResetEmail, verifyBeforeUpdateEmail,
   GoogleAuthProvider, signInWithPopup, linkWithPopup, linkWithCredential,

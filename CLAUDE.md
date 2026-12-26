@@ -42,4 +42,4 @@ La CI (`.github/workflows/test.yml`) esegue le quattro suite a ogni PR. I test g
 - Stile: Geist, `--primary` nero/bianco, tutto in `css/stile.css`; stampa in `css/stampa.css`, grafici con i colori `--g-*` di `js/core/grafici.js`.
 
 ## Agenti di qualità
-In `~/.claude/agents/condominio/` ci sono 14 agenti tarati su questo progetto (direttore-qualita, guardiano-sicurezza, revisore-codice, coerenza-progetto, riparatore…). Si lanciano solo su richiesta esplicita, per nome. Profilo: `quality/profilo-progetto.md` (non tracciato).
+In `~/.claude/agents/condominio/` ci sono 16 agenti tarati su questo progetto (direttore-qualita, guardiano-sicurezza, revisore-codice, coerenza-progetto, simulatore-anno, consulente-norme, riparatore…). Si lanciano solo su richiesta esplicita, per nome. Profilo: `quality/profilo-progetto.md` (non tracciato).

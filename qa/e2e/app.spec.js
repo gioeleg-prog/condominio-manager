@@ -15,7 +15,7 @@ test.describe('Accesso e ruoli', () => {
   test('amministratore: entra e vede tutte le sezioni', async ({ page }) => {
     await accedi(page, 'admin1@qa.test');
     await expect(page.locator('.page-title')).toContainText('Dashboard');
-    for (const p of ['spese', 'entrate', 'bilancio', 'confronto', 'fornitori', 'vita', 'condomini', 'impostazioni'])
+    for (const p of ['spese', 'entrate', 'bilancio', 'confronto', 'fornitori', 'vita', 'condomini', 'registro', 'impostazioni'])
       await expect(page.locator(`.sidebar [data-page="${p}"]`)).toBeVisible();
   });
 
@@ -23,6 +23,7 @@ test.describe('Accesso e ruoli', () => {
     await accedi(page, 'member1@qa.test');
     await expect(page.locator('.sidebar [data-page="condomini"]')).toHaveCount(0);
     await expect(page.locator('.sidebar [data-page="impostazioni"]')).toHaveCount(0);
+    await expect(page.locator('[data-page="registro"]')).toHaveCount(0);
     await vaiA(page, 'spese');
     await expect(page.locator('#btn-add-spesa')).toHaveCount(0);
     await expect(page.locator('[data-del-spesa], [data-edit-spesa]')).toHaveCount(0);
@@ -149,7 +150,7 @@ test.describe('Aspetto e navigazione', () => {
       await accedi(page, 'admin1@qa.test');
       await tema(page, scuro);
       const errori = {};
-      for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'confronto', 'fornitori', 'vita', 'condomini', 'impostazioni']) {
+      for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'confronto', 'fornitori', 'vita', 'condomini', 'registro', 'impostazioni']) {
         await vaiA(page, p);
         const v = await axe(page);
         if (v.length) errori[p] = v;
@@ -722,5 +723,36 @@ test.describe('Avvisi automatici (modifica i dati)', () => {
     await expect(page.locator('.avviso-ok')).toContainText('Email di prova inviata a 1 indirizzo');
     await expect(page.locator('.avviso-ok')).toContainText('Nessun backup automatico registrato');
     await expect(card).toContainText('Ultimo controllo (prova)');
+  });
+});
+
+test.describe('Registro modifiche', () => {
+  test('l\'amministratore vede la sua modifica con prima e dopo, filtra, e non vede l\'altro condominio', async ({ page }) => {
+    await accedi(page, 'admin1@qa.test');
+    // Una modifica vera, che passa dal server e dal suo registro.
+    const titolo = await page.evaluate(async () => {
+      const s = getSpeseVisibili()[0];
+      const spese = state.spese.map((x) => x.id === s.id ? { ...x, titolo: 'Registro di prova', preventivo: '431' } : x);
+      state.spese = spese;
+      await save('cm_spese', spese);
+      return s.titolo;
+    });
+    await attendiSalvataggi(page);
+    await vaiA(page, 'registro');
+    const voce = page.locator('.reg-lista li', { hasText: `Titolo: ${titolo} → Registro di prova` }).first();
+    await expect(async () => { // il registro lo scrive il server, dopo qualche istante
+      await page.locator('#reg-aggiorna').click();
+      await expect(voce).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 30000 });
+    await expect(voce).toContainText('ha modificato la spesa «Registro di prova»');
+    await expect(voce).toContainText('431,00');
+    expect(await page.evaluate(() => _reg.voci.every((e) => e.buildingId === '1'))).toBe(true);
+    await page.locator('#reg-tipo').selectOption('minutes');
+    await expect(voce).toHaveCount(0);
+    await page.locator('#reg-reset').click();
+    await expect(voce).toBeVisible();
+    await page.locator('#reg-dal').fill('2099-01-01');
+    await expect(page.locator('.empty')).toContainText('Nessuna modifica con questi filtri');
+    expect(await axe(page)).toEqual([]);
   });
 });
