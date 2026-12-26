@@ -127,7 +127,7 @@ const GUIDA = {
     titolo: 'Prepara preventivo',
     breve: 'La bozza delle spese previste per un anno: la vedono solo gli amministratori, finché non la confermi.',
     trovi: [
-      '<b>Spese ordinarie</b>: proposte da sole dal consuntivo dell\'anno di partenza, con l\'altro anno accanto per confronto. Le spese non ancora consuntivate contano con il preventivo, e la riga lo dice.',
+      '<b>Spese ordinarie</b>: proposte da sole dal consuntivo dell\'anno di partenza, con l\'altro anno accanto per confronto. Le spese non ancora consuntivate contano con il preventivo, e la riga lo dice. C\'è una riga per ogni categoria, con la spesa totale e le stesse date; solo "Altro" resta divisa per titolo.',
       '<b>Spese straordinarie</b>: mai riprese dagli anni passati, ci sono solo quelle che aggiungi tu.',
       'I triangoli ⚠ segnalano le voci da guardare: comparse in un solo anno, molto cambiate, o con meno spese dell\'altro anno.',
       'In alto i totali, la cassa stimata a inizio anno e, aprendo il riquadro, la quota indicativa di ciascuno con le rate.',
@@ -136,6 +136,7 @@ const GUIDA = {
       ['Scegliere da che anno partire', '"Parti dal consuntivo dell\'anno": di solito l\'ultimo; se è stato particolare scegline uno precedente.'],
       ['Aggiungere un aumento', '"Aumento generale delle ordinarie (%)" vale per tutte le voci non cambiate a mano; "Var. %" sulla riga vale solo per quella. "↺ Torna agli importi proposti" annulla i cambi a mano.'],
       ['Togliere o aggiungere voci', 'Togli la spunta per escludere una voce proposta. "+ Aggiungi ordinaria" e "+ Aggiungi straordinaria" ne creano una nuova; 🗑 la toglie.'],
+      ['Dividere o riunire una categoria', 'Sotto la voce leggi quali spese unisce. "Dividi" le mette su righe separate, ad esempio se si dividono in modo diverso tra i condomini; "Unisci le righe di questa categoria" le rimette insieme.'],
       ['Decidere quando si paga', 'Menu "Quando": come nell\'anno di partenza (es. "12×": 12 volte), a cadenza fissa o una volta sola.'],
       ['Mandare la bozza ai condomini', '"📄 Scarica PDF" oppure "📧 Scegli a chi inviare": il documento dice "Bozza per discussione", con il confronto voce per voce, i motivi che hai scritto e la quota indicativa di ciascuno.'],
       ['Confermare', '"✓ Conferma e crea le spese": le spese previste compaiono in Spese, le vedono tutti ed entrano nel bilancio e nel piano rate.'],
