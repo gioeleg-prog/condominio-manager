@@ -78,7 +78,7 @@ function applyA11y(root) {
   });
   // Tabelle più larghe dello schermo (es. a 1024 px): l'area che scorre di lato
   // deve essere raggiungibile da tastiera (WCAG 2.1.1) e avere un nome.
-  root.querySelectorAll('.table-wrap, .ops-table-wrap').forEach(el => {
+  root.querySelectorAll('.table-wrap, .ops-table-wrap, .pv-scorre').forEach(el => {
     if (el.hasAttribute('tabindex') || el.scrollWidth <= el.clientWidth) return;
     el.tabIndex = 0;
     el.setAttribute('role', 'region');
@@ -355,6 +355,7 @@ function renderPage() {
     case 'entrate': return renderEntrate();
     case 'bilancio': return renderBilancio();
     case 'confronto': return renderConfronto();
+    case 'preventivo': return canUserAdmin(state.user) ? renderPreventivo() : '<div class="empty"><p>Accesso non consentito.</p></div>';
     case 'ricerca': return renderRicerca();
     case 'fornitori': return renderFornitori();
     case 'vita': return renderVita();

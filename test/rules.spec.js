@@ -370,6 +370,29 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
     });
   });
 
+  describe('bozza del preventivo', () => {
+    const bz = (uid, extra = {}) => ({ annoBase: 2026, aumento: 2.5, voci: [{ k: 'o|luce|luce', importo: 100 }], manuali: [{ id: 'm1', titolo: 'Tetto' }], nota: '', pdfTotale: 0, pdfIl: '', confermatoIl: '',
+      aggiornatoDa: uid, aggiornatoIl: now(), ...extra });
+    const via = 'buildings/1/impostazioni/preventivo2027';
+    it('solo l\'amministratore del condominio la legge e la scrive', async () => {
+      await assertSucceeds(admin().doc(via).set(bz('u_admin')));
+      await assertSucceeds(admin().doc(via).get());
+      await assertSucceeds(admin().doc(via).set(bz('u_admin', { confermatoIl: '2027-01-10' })));
+      for (const chi of [editor(), member(), ctx('u_admin2', { role: 'adminEdificio', buildingId: '2' })]) await assertFails(chi.doc(via).get());
+      await assertFails(editor().doc(via).set(bz('u_editor')));
+      await assertFails(member().doc(via).set(bz('u_member')));
+      await assertFails(ctx('u_admin2', { role: 'adminEdificio', buildingId: '2' }).doc(via).set(bz('u_admin2')));
+    });
+    it('forma controllata: niente campi in più, tipi e dimensioni giusti, nome del documento con l\'anno', async () => {
+      for (const male of [{ altro: 1 }, { aumento: 5000 }, { aumento: 'x' }, { voci: 'x' }, { annoBase: '2026' }, { nota: 'x'.repeat(2001) }, { manuali: Array(101).fill({}) }, { pdfIl: 'x'.repeat(11) }, { aggiornatoDa: 'u_member' }]) {
+        await assertFails(admin().doc(via).set(bz('u_admin', male)));
+      }
+      await assertFails(admin().doc('buildings/1/impostazioni/preventivo').set(bz('u_admin')));
+      await assertFails(admin().doc('buildings/1/impostazioni/preventivo2027x').set(bz('u_admin')));
+      await assertFails(admin().doc(via).delete());
+    });
+  });
+
   describe('WhatsApp: impostazioni e messaggi aperti', () => {
     const cfg = (uid, extra = {}) => ({ modelli: { avviso: 'Ciao {nome}' }, firma: 'L\'amministratore', eventiSpenti: ['promemoria'], aggiornatoDa: uid, aggiornatoIl: now(), ...extra });
     it('impostazioni: solo l\'amministratore le legge e le scrive, con forma controllata', async () => {

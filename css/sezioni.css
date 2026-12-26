@@ -505,3 +505,50 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
   .reg-lista li { flex-direction: column; gap: .2rem; }
   .reg-quando { flex: none; }
 }
+
+/* ── Prepara preventivo (js/sezioni/preventivo.js) ── */
+.pv-scelte { padding: 1rem 1.25rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .25rem 1rem; }
+.pv-scelte .field { margin: 0; }
+.pv-scelte .hint { grid-column: 1 / -1; margin: .25rem 0 0; }
+.pv-numeri { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+.pv-numeri .stat-card { padding: .875rem 1rem; margin: 0; }
+.pv-et { font-size: 12.5px; color: var(--text2); }
+.pv-val { font-size: 20px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.pv-scelte, .pv-card, .pv-quote { margin-bottom: 1rem; }
+.pv-quote { padding: .875rem 1.25rem; }
+.pv-quote summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.pv-quote ul { list-style: none; padding: 0; margin: .75rem 0; }
+.pv-quote li { display: flex; justify-content: space-between; gap: 1rem; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 14px; font-variant-numeric: tabular-nums; }
+.pv-quote small, .pv-titolo small { color: var(--text2); font-weight: 400; }
+.pv-card .card-header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.pv-scorre { overflow-x: auto; }
+.pv-tabella td { vertical-align: top; }
+.pv-tabella th.pv-num, .pv-tabella td.pv-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pv-tabella input[type=number], .pv-tabella input[type=text], .pv-tabella select { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--surface); color: var(--text); font: inherit; font-size: 13.5px; }
+.pv-tabella input[type=number] { width: 110px; text-align: right; }
+.pv-tabella input[data-pv=perc] { width: 78px; }
+.pv-tabella td.pv-voce { min-width: 240px; white-space: normal; }
+.pv-avviso { max-width: 46ch; }
+.pv-titolo { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.pv-titolo input { width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; }
+.pv-voce .pv-motivo { width: 100%; margin-top: 6px; font-size: 13px; }
+.pv-avviso { font-size: 12.5px; color: var(--amber); margin-top: 4px; }
+.pv-avviso.pv-ok { color: var(--green); }
+.pv-nuova { display: flex; gap: 6px; flex-wrap: wrap; }
+.pv-nuova input { flex: 1; min-width: 160px; }
+.pv-esclusa td.pv-num, .pv-esclusa .pv-titolo span { opacity: .6; text-decoration: line-through; }
+.pv-azioni { display: flex; gap: .5rem; justify-content: flex-end; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+.pv-azioni .btn { width: auto; }
+.pv-tabella select { max-width: 175px; }
+.pv-azioni .hint { margin: 0 auto 0 0; }
+@media (max-width: 768px) {
+  /* Su telefono ogni voce è un riquadro: niente tabella da scorrere di lato. */
+  .pv-tabella, .pv-tabella tbody, .pv-tabella tr { display: block; }
+  .pv-tabella thead { display: none; }
+  .pv-tabella tr { padding: .75rem 1rem; border-bottom: 1px solid var(--border); }
+  .pv-tabella td, .pv-tabella td.pv-num { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 4px 0; border: 0; white-space: normal; }
+  .pv-tabella td.pv-voce { display: block; min-width: 0; }
+  .pv-tabella td[data-etichetta]::before { content: attr(data-etichetta); font-size: 13px; color: var(--text2); }
+  .pv-numeri { grid-template-columns: 1fr 1fr; }
+  .pv-azioni .btn { flex: 1 1 45%; }
+}
