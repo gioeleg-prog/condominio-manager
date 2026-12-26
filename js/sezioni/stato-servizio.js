@@ -163,7 +163,7 @@ function renderOpsSection() {
   const a = ops.avvisi;
   const EMAIL_AVVISI = { 'inviata': 'email inviata', 'simulata': 'email simulata (ambiente di prova)', 'già inviata oggi': 'email già inviata oggi', 'già in invio': 'email in invio da un altro controllo',
     'nessun destinatario': 'nessun indirizzo a cui scrivere', 'errore': 'email NON partita' };
-  const avvisiHtml = `<p class="hint">Ogni mattina alle 7:30 un controllo verifica il backup notturno, la copia dei file, gli errori dell'app e le email ai condomini non partite. Se trova un problema ti scrive, al massimo una volta al giorno.</p>`
+  const avvisiHtml = `<p class="hint">Ogni mattina alle 7:30 un controllo verifica il backup notturno, la copia dei file, gli errori dell'app e le email ai condomini non partite. Se trova un problema ti scrive, al massimo una volta al giorno. Ogni domenica alle 16:00 ricevi anche il controllo di librerie e patch di sicurezza.</p>`
     + (a === undefined ? '' : a === null ? `<div class="alert alert-warning" style="font-size:13px">Nessun controllo eseguito finora (il primo parte domattina alle 7:30).</div>`
     : a.ok ? `<div class="alert alert-success" style="font-size:13px">✅ Ultimo controllo${a.prova ? ' (prova)' : ''}: <strong>${esc(opsWhen(a.at))}</strong> — nessun problema${EMAIL_AVVISI[a.email] ? ', ' + esc(EMAIL_AVVISI[a.email]) : ''}.</div>`
     : `<div class="alert alert-${a.email === 'errore' ? 'danger' : 'warning'}" style="font-size:13px">⚠️ Ultimo controllo${a.prova ? ' (prova)' : ''}: <strong>${esc(opsWhen(a.at))}</strong> — ${esc((a.problemi || []).join('; '))}${EMAIL_AVVISI[a.email] ? ' · ' + esc(EMAIL_AVVISI[a.email]) : ''}.</div>`);

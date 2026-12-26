@@ -533,5 +533,7 @@ exports.inviaEmail = notifiche.inviaEmail;
 const controllo = require('./controllo');
 exports.controlloServizio = controllo.controlloServizio;
 exports.provaAvvisi = controllo.provaAvvisi;
+// Ogni domenica: librerie, patch di sicurezza e versioni, con resoconto per email. Vedi tecnologia.js.
+exports.controlloTecnologia = require('./tecnologia').controlloTecnologia;
 exports.permessiUsciti = permessi.permessiUsciti;
 exports.mioProfilo = profilo.mioProfilo;

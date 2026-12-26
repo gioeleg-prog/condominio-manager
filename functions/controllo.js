@@ -79,6 +79,17 @@ async function controllaFile(ora) {
   return righe.length ? { titolo: 'Copia dei file da controllare', righe } : null;
 }
 
+// Controllo della domenica (tecnologia.js). Finché non è mai partito non si segnala nulla: succede solo nei
+// giorni fra la pubblicazione e la prima domenica, e l'email che manca si nota da sé.
+async function controllaTecnologia(ora) {
+  const s = await db().doc('appSettings/controlloTecnologia').get();
+  if (!s.exists) return null;
+  const c = s.data();
+  if (ora - ms(c.at) > 8 * GIORNO) return { titolo: 'Controllo settimanale della tecnologia non eseguito', righe: [`L'ultimo è del ${quando(ms(c.at))}.`] };
+  if (c.email === 'errore') return { titolo: 'Resoconto del controllo tecnologia non inviato', righe: [unaRiga(c.errore || 'errore sconosciuto', 300)] };
+  return null;
+}
+
 async function controllaErrori(ora) {
   const snap = await db().collection('clientErrors').where('at', '>=', new Date(ora - 8 * GIORNO)).get();
   const recenti = [];
@@ -122,7 +133,7 @@ async function controllaEmail(ora) {
 
 // I controlli insieme: uno che fallisce (es. lettura di Firestore) diventa
 // un problema "Controllo … non riuscito" e non fa perdere gli altri.
-const CONTROLLI = [['del backup', controllaBackup], ['della copia dei file', controllaFile], ['degli errori dell\'app', controllaErrori], ['delle email ai condomini', controllaEmail]];
+const CONTROLLI = [['del backup', controllaBackup], ['della copia dei file', controllaFile], ['degli errori dell\'app', controllaErrori], ['delle email ai condomini', controllaEmail], ['della tecnologia', controllaTecnologia]];
 
 async function raccogli(controlli, ora) {
   const esiti = await Promise.all(controlli.map(([nome, f]) => f(ora).catch((e) => {
@@ -240,4 +251,6 @@ exports.provaAvvisi = onCall({ region: REGIONI_CALLABLE, secrets: [GMAIL_APP_PAS
   return eseguiControllo({ prova: true, autoreUid: request.auth.uid });
 });
 
-exports._test = { eseguiControllo, raccogli, controllaBackup, controllaFile, controllaErrori, controllaEmail, destinatari, componi };
+// Usati anche da tecnologia.js.
+exports.interni = { destinatari, prenota };
+exports._test = { controllaTecnologia, eseguiControllo, raccogli, controllaBackup, controllaFile, controllaErrori, controllaEmail, destinatari, componi };
