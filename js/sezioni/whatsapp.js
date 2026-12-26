@@ -170,19 +170,19 @@ function condominiPerWa() {
 }
 
 // Per l'anno prossimo il documento è il bilancio preventivo (come in email.js).
-function contestoWaRendiconto(anno) {
-  return { anno, documento: anno > new Date().getFullYear() ? 'bilancio preventivo' : 'rendiconto' };
+function contestoWaRendiconto(anno, preventivo, bozza) {
+  return { anno, documento: bozza ? 'preventivo (bozza)' : nomeDocRendiconto(anno, preventivo).toLowerCase() };
 }
 
 // Dopo l'email del rendiconto: chiede se avvisare anche su WhatsApp chi l'ha
 // ricevuta. Mai in automatico: senza un sì la scheda non si apre.
-async function proponiWaDopoRendiconto(anno, ids) {
+async function proponiWaDopoRendiconto({ anno, preventivo, bozza }, ids) {
   if (!waAttivo('rendiconto') || !ids.length) return;
   const conTel = ids.map(id => state.condomini.find(c => c.id === id)).filter(c => c && !motivoNoWa(c)).length;
   if (!conTel) return;
-  if (!await chiedi(`Vuoi avvisare anche su WhatsApp che il rendiconto è arrivato per email? ${conTel} ${conTel === 1 ? 'condomino ha' : 'condomini hanno'} il cellulare.`,
+  if (!await chiedi(`Vuoi avvisare anche su WhatsApp che ${bozza ? 'la bozza del preventivo è arrivata' : 'il ' + nomeDocRendiconto(anno, preventivo).toLowerCase() + ' è arrivato'} per email? ${conTel} ${conTel === 1 ? 'condomino ha' : 'condomini hanno'} il cellulare.`,
     { titolo: 'Avvisare su WhatsApp?', conferma: 'Apri WhatsApp' })) return;
-  apriWhatsApp('rendiconto', contestoWaRendiconto(anno), 'Rendiconto ' + anno, ids);
+  apriWhatsApp('rendiconto', contestoWaRendiconto(anno, preventivo, bozza), (bozza ? 'Bozza del preventivo' : nomeDocRendiconto(anno, preventivo)) + ' ' + anno, ids);
 }
 
 // ─── Scheda "💬 WhatsApp" ───────────────────────────────────────────

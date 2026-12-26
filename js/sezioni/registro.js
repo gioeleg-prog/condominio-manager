@@ -60,7 +60,7 @@ function regRuolo(r) { return OPS_RUOLO[r] || r || 'nessun accesso'; }
 // Di chi o di cosa parla la voce, dopo l'azione: «Pulizia scale», "di Anna", …
 function regCosa(e) {
   if (e.collection === 'contatti') return 'i contatti di ' + regPersona(e.recordId);
-  if (e.collection === 'impostazioni') return 'le impostazioni «' + (REG_IMPOSTAZIONI[e.recordId] || e.recordId) + '»';
+  if (e.collection === 'impostazioni') return 'le impostazioni «' + (REG_IMPOSTAZIONI[e.recordId] || String(e.recordId).replace(/^preventivo(\d{4})$/, 'Bozza del preventivo $1')) + '»';
   const base = REG_COSA[e.collection] || 'un dato';
   const titolo = e.titolo ? ' «' + regTesto(e.titolo) + '»' : '';
   if (e.collection !== 'payments') return base + titolo;

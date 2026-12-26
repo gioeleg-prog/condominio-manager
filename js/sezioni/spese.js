@@ -1129,7 +1129,7 @@ async function salvaSchedaSpesa(m) {
     }
     const ricGruppoId = m.data?.ricGruppoId || (ricorrente ? newId() : null);
     const delibereRifId = tipo === 'straordinaria' ? (parseInt(document.getElementById('m-delibera-rif')?.value) || null) : null;
-    const item = { id: m.data?.id||newId(), titolo, descrizione:desc, categoria:cat, tipoSpesa:tipo, preventivo:prev||'', consuntivo:cons||'', data, allegati, split, fornitoreId, edificioId: state.edificioAttivo, ricorrente, frequenza: ricorrente?frequenza:null, ricorrenzaFine: ricorrente?ricorrenzaFine:'', ricGruppoId, ...(tabellaMillesimi ? { tabellaMillesimi } : {}), ...(delibereRifId ? { delibereRifId } : {}) };
+    const item = { id: m.data?.id||newId(), titolo, descrizione:desc, categoria:cat, tipoSpesa:tipo, preventivo:prev||'', consuntivo:cons||'', data, allegati, split, fornitoreId, edificioId: state.edificioAttivo, ricorrente, frequenza: ricorrente?frequenza:null, ricorrenzaFine: ricorrente?ricorrenzaFine:'', ricGruppoId, ...(tabellaMillesimi ? { tabellaMillesimi } : {}), ...(m.data?.preventivoVoce ? { preventivoVoce: m.data.preventivoVoce } : {}), ...(delibereRifId ? { delibereRifId } : {}) };
     // Anno già passato (QA-CONS-029): nessun blocco, ma l'amministratore conferma prima di salvare.
     if (modificaAnnoPassato(m.data?.id ? m.data : null, item, CAMPI_ANNO_SPESA) && !await confermaAnnoPassato()) return;
     // Subentri: avviso (non blocco) se la ripartizione scritta a mano non corrisponde a chi c'è alla data.

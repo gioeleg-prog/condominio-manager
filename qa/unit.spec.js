@@ -346,7 +346,7 @@ describe('UNIT — guida rapida delle pagine', () => {
   const guida = (page, ruolo) => { app.__set('state', { ...app.__get('state'), page, user: user(ruolo) }); return app.renderGuida(); };
 
   it('ogni pagina del menu ha la sua guida', () => {
-    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'confronto', 'ricerca', 'fornitori', 'vita', 'condomini', 'registro', 'impostazioni']) {
+    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'preventivo', 'confronto', 'ricerca', 'fornitori', 'vita', 'condomini', 'registro', 'impostazioni']) {
       assert.ok(GUIDA[p] && GUIDA[p].titolo && GUIDA[p].breve, 'manca la guida di ' + p);
     }
   });
@@ -4309,5 +4309,158 @@ describe('UNIT — scadenze del condominio', () => {
     el['btn-save-scadenza'].onclick();
     const r = app.__get('state').scadenze[0];
     assert.deepStrictEqual([r.titolo, r.data, r.ripetiMesi, r.fornitoreId, r.promemoria, r.storicoAggiornamenti.length, r.allegati.length], ['Nuovo', '2027-07-01', 6, 5, false, 1, 1]);
+  });
+});
+
+// Preparazione del preventivo (js/sezioni/preventivo.js). Dati inventati.
+describe('UNIT — prepara preventivo', () => {
+  const Y = new Date().getFullYear(), N = Y + 1;
+  const o = (id, data, titolo, categoria, preventivo, consuntivo, extra = {}) => ({ id, data, titolo, categoria, tipoSpesa: 'ordinaria', preventivo, consuntivo, split: [], edificioId: 1, ...extra });
+  const base = (spese, extra) => {
+    const app = loadApp();
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, page: 'preventivo', edifici: [{ id: 1, nome: 'E' }], fornitori: [], entrate: [], delibere: [],
+      user: { id: 101, nome: 'Anna', isAdmin: true, canEdit: true, edificioId: 1 },
+      condomini: [{ id: 101, nome: 'Anna', appartamento: 'Int. 1', edificioId: 1 }, { id: 102, nome: 'Bruno', appartamento: 'Int. 2', edificioId: 1 }, { id: 103, nome: 'Carla', appartamento: 'Int. 3', edificioId: 1 }],
+      spese, ...extra });
+    return app;
+  };
+  const STORICO = [
+    o(1, `${Y}-01-20`, `Luce gennaio ${Y}`, 'luce_comuni', '90', '100'),
+    o(2, `${Y}-07-20`, 'Luce luglio', 'luce_comuni', '90', '50.01'),
+    o(3, `${Y}-12-20`, 'Pulizie dicembre', 'pulizie', '80', ''),
+    o(4, `${Y}-05-02`, 'Rifacimento tetto', 'tetto', '9000', '9500', { tipoSpesa: 'straordinaria' }),
+    o(5, `${Y - 1}-03-20`, 'Luce marzo', 'luce_comuni', '', '300'),
+    o(6, `${Y - 1}-06-10`, 'Giardino', 'giardinaggio', '', '70'),
+    o(7, `${Y}-05-02`, 'Altro condominio', 'pulizie', '', '999', { edificioId: 2 }),
+  ];
+  const b = (app, x) => ({ ...app.bozzaPrevVuota(N), ...x });
+  const somma = (l) => Math.round(l.reduce((a, s) => a + Number(s.preventivo), 0) * 100) / 100;
+
+  it('ordinarie dal consuntivo (o dal preventivo se aperte), straordinarie mai riprese', () => {
+    const app = base(STORICO), c = app.componiPreventivo(N, b(app));
+    assert.strictEqual(c.righe.map((r) => r.titolo + '=' + r.importo).sort().join(' '), 'Luce=150.01 Pulizie=80');
+    assert.strictEqual(c.totStr, 0);
+    assert.strictEqual(c.totale, 230.01);
+    assert.ok(c.righe.find((r) => r.titolo === 'Pulizie').avvisi.some((a) => a.includes('non ancora a consuntivo')));
+    assert.ok(c.righe.find((r) => r.titolo === 'Luce').avvisi.some((a) => a.includes('molto più bassa')));
+    assert.strictEqual(c.mancanti.map((m) => m.titolo).join(), 'Giardino');
+  });
+  it('anno di partenza a scelta: due anni prima, con l\'ultimo accanto per confronto', () => {
+    const app = base(STORICO), c = app.componiPreventivo(N, b(app, { annoBase: Y - 1 }));
+    assert.strictEqual(c.altro, Y);
+    assert.strictEqual(c.righe.map((r) => r.titolo + '=' + r.importo).sort().join(' '), 'Giardino=70 Luce=300');
+  });
+  it('aumento generale, percentuale di riga, importo a mano ed esclusione', () => {
+    const app = base(STORICO), x = b(app, { aumento: 10 });
+    const luce = app.componiPreventivo(N, x).righe.find((r) => r.titolo === 'Luce').k, pul = app.componiPreventivo(N, x).righe.find((r) => r.titolo === 'Pulizie').k;
+    assert.strictEqual(app.componiPreventivo(N, x).totale, 253.01);
+    app.scegliVoce(x, luce, { perc: 0 });
+    assert.strictEqual(app.componiPreventivo(N, x).totale, 238.01);
+    app.scegliVoce(x, luce, { importo: 200, perc: undefined }); app.scegliVoce(x, pul, { inclusa: false });
+    assert.strictEqual(app.componiPreventivo(N, x).totale, 200);
+    app.scegliVoce(x, luce, { importo: undefined }); app.scegliVoce(x, pul, { inclusa: undefined });
+    assert.strictEqual(x.voci.length, 0, 'senza scelte la bozza torna pulita');
+  });
+  it('spese create: stesse date dell\'anno di partenza, importi al centesimo, solo preventivo, quote al 100%', () => {
+    const app = base(STORICO), x = b(app, { aumento: 3.3 }), c = app.componiPreventivo(N, x);
+    assert.strictEqual(c.spese.map((s) => s.data).sort().join(), `${N}-01-20,${N}-07-20,${N}-12-20`);
+    assert.strictEqual(somma(c.spese), c.totale);
+    for (const s of c.spese) {
+      assert.ok(app.importoValido(s.preventivo), s.preventivo); assert.strictEqual(s.consuntivo, ''); assert.strictEqual(s.edificioId, 1);
+      assert.strictEqual(Math.round(s.split.reduce((a, q) => a + q.perc, 0) * 100), 10000);
+    }
+  });
+  it('dopo la conferma non si crea nulla una seconda volta, anche se il titolo cambia', () => {
+    const app = base(STORICO), x = b(app, { manuali: [{ id: 'm1', tipo: 'straordinaria', titolo: 'Terrazzo', categoria: 'tetto', importo: 1000, cadenza: 'u06' }] });
+    const c = app.componiPreventivo(N, x);
+    assert.strictEqual(c.totStr, 1000);
+    app.__get('state').spese = [...STORICO, ...c.spese.map((s) => ({ ...s, titolo: 'Rinominata' }))];
+    const dopo = app.componiPreventivo(N, x);
+    assert.strictEqual(dopo.spese.length, 0);
+    assert.strictEqual(dopo.totale, c.totale);
+  });
+  it('spesa dell\'anno già inserita in parte: la conferma aggiunge solo il resto, dopo quella data', () => {
+    const app = base([...STORICO, o(20, `${N}-01-25`, 'Luce gennaio', 'luce_comuni', '', '60')]), c = app.componiPreventivo(N, b(app));
+    const luce = c.spese.filter((s) => s.titolo === 'Luce');
+    assert.strictEqual(luce.map((s) => s.data + ' ' + s.preventivo).join(), `${N}-07-20 90.01`);
+    assert.strictEqual(c.totale, 230.01);
+    const x = b(app); app.scegliVoce(x, c.righe.find((r) => r.titolo === 'Luce').k, { inclusa: false });
+    assert.strictEqual(app.componiPreventivo(N, x).totale, 140, 'esclusa: resta solo quella già inserita');
+  });
+  it('spesa inserita a mano per l\'anno e non proposta: conta nel totale, in sola lettura', () => {
+    const app = base([...STORICO, o(21, `${N}-04-01`, 'Antincendio', 'impianti', '500', '', { tipoSpesa: 'straordinaria' })]), c = app.componiPreventivo(N, b(app));
+    assert.strictEqual(c.totStr, 500);
+    assert.ok(!c.spese.some((s) => s.titolo === 'Antincendio'));
+  });
+  it('possibile doppione: stessa categoria con un altro nome, segnalato ma non deciso dall\'app', () => {
+    const app = base([...STORICO, o(22, `${N}-02-01`, 'Impresa Rossi', 'pulizie', '85', '')]), c = app.componiPreventivo(N, b(app));
+    assert.ok(c.righe.find((r) => r.titolo === 'Pulizie').avvisi.some((a) => a.includes('Impresa Rossi')));
+    assert.strictEqual(c.totOrd, 315.01);
+  });
+  it('ripartizione a mano ripresa e adattata a un subentro; altrimenti parti uguali tra chi c\'è', () => {
+    const app = base([o(1, `${Y}-03-10`, 'Acqua', 'acqua', '', '100', { split: [{ id: 101, perc: 70 }, { id: 102, perc: 30 }] }), o(2, `${Y}-03-10`, 'Pulizie', 'pulizie', '', '90')]);
+    const st = app.__get('state');
+    st.condomini = [...st.condomini.map((c) => c.id === 102 ? { ...c, dataUscita: `${N}-01-01` } : c), { id: 104, nome: 'Dino', appartamento: 'Int. 2', edificioId: 1, dataIngresso: `${N}-01-01` }];
+    const q = (t) => app.componiPreventivo(N, b(app)).spese.find((s) => s.titolo === t).split.filter((x) => x.perc > 0).map((x) => x.id + ':' + x.perc).sort().join();
+    assert.strictEqual(q('Acqua'), '101:70,104:30');
+    assert.ok(q('Pulizie').includes('104:') && !q('Pulizie').includes('102:'));
+  });
+  it('cadenze: divisione esatta, fine mese e anno bisestile', () => {
+    const app = loadApp();
+    assert.strictEqual(app.dividiImporto(100, [1, 1, 1]).join(), '33.34,33.33,33.33');
+    assert.strictEqual(app.calendarioVoce(2027, 'come', [['02-29', 1], ['01-31', 2]]).map((d) => d.data).join(), '2027-02-28,2027-01-31');
+    assert.strictEqual(app.calendarioVoce(2027, 'm3').map((d) => d.data).join(), '2027-03-15,2027-06-15,2027-09-15,2027-12-15');
+    assert.strictEqual(app.calendarioVoce(2027, 'm1').length, 12);
+    assert.strictEqual(app.calendarioVoce(2027, 'u06')[0].data, '2027-06-15');
+  });
+  it('pagina e documento: testo sempre protetto, quote che tornano, stato intatto dopo le rate indicative', () => {
+    const male = '<img src=x onerror=alert(1)>';
+    const app = base([...STORICO, o(30, `${Y}-02-02`, male, 'pulizie', '', '10')]);
+    const x = b(app, { nota: male, manuali: [{ id: 'm1"><b>', tipo: 'ordinaria', titolo: male, categoria: male, importo: 5, motivo: male }] }), c = app.componiPreventivo(N, x);
+    const html = app.riepilogoPreventivo(c, x) + app.tabellaPreventivo('ordinaria', c) + app.tabellaPreventivo('straordinaria', c);
+    assert.ok(!html.includes('<img') && !html.includes('"><b>'), 'HTML dai dati');
+    assert.strictEqual(app.__get('state').spese.length, STORICO.length + 1);
+    const d = app.datiRendiconto(N, { bozza: c.spese });
+    assert.strictEqual(Math.round(d.uscite * 100), Math.round(c.totale * 100));
+    assert.ok(Math.abs(d.riparto.reduce((a, r) => a + r.dovuto, 0) - c.totale) < 0.01);
+  });
+  it('voce aggiunta a mano senza titolo o importo: si ferma e lo dice', () => {
+    const app = base(STORICO);
+    const c = app.componiPreventivo(N, b(app, { manuali: [{ id: 'm1', tipo: 'straordinaria', titolo: '', categoria: 'tetto', importo: 0 }] }));
+    assert.ok(app.problemiPreventivo(c).includes('titolo e importo'));
+    assert.strictEqual(app.problemiPreventivo(app.componiPreventivo(N, b(app))), '');
+  });
+  it('chi non è amministratore non vede pagina né pulsante', () => {
+    const app = base(STORICO, { user: { id: 102, nome: 'Bruno', canEdit: true, edificioId: 1 } });
+    assert.ok(app.renderPage().includes('Accesso non consentito'));
+    app.__get('state').page = 'bilancio';
+    assert.ok(!app.renderBilancio().includes('btn-prepara-preventivo'));
+  });
+  it('anno in corso: preventivo e rendiconto distinti, le rate già versate restano nel preventivo', () => {
+    const app = base(STORICO, { entrate: [{ id: 9, data: `${Y}-01-05`, importo: '40', condominoId: 101, edificioId: 1 }] });
+    const p = app.datiRendiconto(Y, { preventivo: true }), r = app.datiRendiconto(Y);
+    assert.strictEqual(p.uscite, 9260); assert.strictEqual(p.entratePreviste, 40);
+    assert.strictEqual(r.preventivo, false); assert.strictEqual(Math.round(r.uscite * 100), 965001);
+    const menu = app.renderModalRendiconto({ anno: Y });
+    for (const v of [`"${Y}p"`, `"${Y}"`, `"${Y - 1}"`, `"${N}"`]) assert.ok(menu.includes('value=' + v), v);
+  });
+  it('i documenti si generano davvero: bozza (anche ad anno iniziato), preventivo e rendiconto', () => {
+    const { jsPDF } = require('jspdf'), m = require('jspdf-autotable');
+    const app = base(STORICO);
+    app.jspdf = { jsPDF }; app.autoTable = m.default || m.autoTable;
+    const testo = (o) => Buffer.from(app.generaRendicontoPDF({ tipo: 'dettagliato', riparto: true, note: 'nota', ...o }, true).base64, 'base64').toString('latin1');
+    app.__set('_prev', { b: b(app) });
+    const bozza = testo({ anno: N, bozza: true });
+    assert.ok(bozza.includes('bozza per discussione') && bozza.includes('Pulizie'));
+    app.__set('_prev', { b: { ...app.bozzaPrevVuota(Y) } });
+    assert.ok(testo({ anno: Y, bozza: true }).includes('Cassa a inizio esercizio'));
+    assert.ok(testo({ anno: Y, preventivo: true }).includes('BILANCIO PREVENTIVO'));
+    for (const anno of [Y, Y - 1]) assert.ok(testo({ anno }).includes('RENDICONTO'), String(anno));
+  });
+  it('da luglio si prepara l\'anno prossimo, prima quello appena iniziato', () => {
+    const app = loadApp();
+    app.__get('state').filterAnno = Y;
+    assert.strictEqual(app.annoDaPreparare(new Date(Y, 11, 26)), N);
+    assert.strictEqual(app.annoDaPreparare(new Date(Y, 0, 10)), Y);
   });
 });

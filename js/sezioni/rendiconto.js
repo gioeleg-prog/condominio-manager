@@ -11,20 +11,24 @@
 const RENDICONTO_LIBRERIE = ['js/vendor/jspdf-4.2.1.umd.min.js', 'js/vendor/jspdf-autotable-5.0.8.min.js'];
 
 // Numeri del documento per un anno (funzione pura sullo stato: la usano anche i test).
-function datiRendiconto(anno) {
+// opz.preventivo: bilancio preventivo anche per l'anno in corso (dal 1° gennaio l'anno non è più "futuro").
+// opz.bozza: spese previste di una bozza non ancora confermata (js/sezioni/preventivo.js), aggiunte a quelle salvate.
+function datiRendiconto(anno, opz = {}) {
   const oggi = new Date();
   const annoOggi = oggi.getFullYear();
-  const preventivo = anno > annoOggi; // anno non ancora iniziato: bilancio preventivo
-  const inCorso = anno === annoOggi;
+  const preventivo = anno > annoOggi || !!opz.preventivo || !!opz.bozza; // anno non ancora iniziato: sempre preventivo
+  const inCorso = anno === annoOggi && !preventivo;
   const num = (v) => parseFloat(v) || 0;
   const edOk = (r) => !r.edificioId || r.edificioId === state.edificioAttivo; // come il riporto di cassa
-  const spese = state.spese.filter(s => edOk(s) && annoDi(s.data) === anno).sort((a, b) => String(a.data).localeCompare(String(b.data)));
+  const spese = [...state.spese, ...(opz.bozza || [])].filter(s => edOk(s) && annoDi(s.data) === anno).sort((a, b) => String(a.data).localeCompare(String(b.data)));
   const entrate = state.entrate.filter(e => edOk(e) && annoDi(e.data) === anno).sort((a, b) => String(a.data).localeCompare(String(b.data)));
   const str = (s) => s.tipoSpesa === 'straordinaria';
   // Importo che conta: il consuntivo per un rendiconto, il preventivo per un preventivo.
-  const importo = (s) => preventivo ? num(s.preventivo) : num(s.consuntivo);
+  // Nella bozza una spesa dell'anno registrata solo a consuntivo conta per quello che è costata.
+  const importo = (s) => preventivo ? num(s.preventivo) || (opz.bozza ? num(s.consuntivo) : 0) : num(s.consuntivo);
   const versamenti = entrate.filter(e => !e.previsionale);
-  const previsti = entrate.filter(e => e.previsionale);
+  // Preventivo di un anno già iniziato: le rate già versate restano tra quelle previste per l'anno.
+  const previsti = preventivo && anno <= annoOggi ? entrate : entrate.filter(e => e.previsionale);
   const chiuse = spese.filter(s => num(s.consuntivo) > 0);
   const d = {
     anno, preventivo, inCorso,
@@ -40,6 +44,7 @@ function datiRendiconto(anno) {
     chiusePrev: chiuse.filter(s => num(s.preventivo) > 0).reduce((a, s) => a + num(s.preventivo), 0),
     chiuseCons: chiuse.filter(s => num(s.preventivo) > 0).reduce((a, s) => a + num(s.consuntivo), 0),
   };
+  d.daCoprire = Math.max(0, Math.round((d.uscite - d.riporto) * 100) / 100); // bozza: quanto servirà dalle rate
   d.cassaFine = d.riporto + (preventivo ? d.entratePreviste : d.entrate) - d.uscite;
   // Spese per tipo e categoria.
   const cats = getCategorie();
@@ -109,13 +114,19 @@ function caricaLibrerieRendiconto() {
 
 // ── Scheda di scelta ─────────────────────────────────────────────────────
 // Nome del documento: per l'anno prossimo è il bilancio preventivo.
-function nomeDocRendiconto(anno) {
-  return anno > new Date().getFullYear() ? 'Bilancio preventivo' : 'Rendiconto';
+function nomeDocRendiconto(anno, preventivo) {
+  return preventivo || anno > new Date().getFullYear() ? 'Bilancio preventivo' : 'Rendiconto';
 }
-function descDettaglioRendiconto(anno) {
-  return anno > new Date().getFullYear()
+function descDettaglioRendiconto(anno, preventivo) {
+  return preventivo || anno > new Date().getFullYear()
     ? 'Il sintetico più il registro di tutte le spese previste (data, fornitore, importo a preventivo) e di tutte le rate previste.'
     : 'Il sintetico più il registro di tutte le spese (data, fornitore, preventivo, consuntivo) e di tutti i versamenti.';
+}
+
+// Scelta nel menu "Esercizio": l'anno in corso ha due voci, "2027" (rendiconto) e "2027p" (preventivo).
+function esercizioScelto() {
+  const v = document.getElementById('rend-anno').value;
+  return { anno: parseInt(v, 10), preventivo: v.endsWith('p') || parseInt(v, 10) > new Date().getFullYear() };
 }
 
 function renderModalRendiconto(d) {
@@ -127,14 +138,15 @@ function renderModalRendiconto(d) {
   <div class="modal-overlay" id="modal-overlay">
     <div class="modal" style="max-width:560px">
       <div class="modal-header">
-        <h2>📄 <span id="rend-titolo">${nomeDocRendiconto(anno)}</span> in PDF</h2>
+        <h2>📄 <span id="rend-titolo">${nomeDocRendiconto(anno, d?.preventivo)}</span> in PDF</h2>
         <button class="modal-close" id="modal-close" aria-label="Chiudi">✕</button>
       </div>
       <div class="modal-body">
         <div class="field">
           <label for="rend-anno">Esercizio</label>
           <select id="rend-anno">
-            ${anni.map(a => `<option value="${a}" ${a === anno ? 'selected' : ''}>${a}${a > annoOggi ? ' (preventivo)' : a === annoOggi ? ' (in corso)' : ''}</option>`).join('')}
+            ${anni.map(a => (a === annoOggi ? `<option value="${a}p" ${a === anno && d?.preventivo ? 'selected' : ''}>${a} (preventivo)</option>` : '')
+              + `<option value="${a}" ${a === anno && !(a === annoOggi && d?.preventivo) ? 'selected' : ''}>${a}${a > annoOggi ? ' (preventivo)' : a === annoOggi ? ' (rendiconto, in corso)' : ' (rendiconto)'}</option>`).join('')}
           </select>
         </div>
         <div class="field">
@@ -143,7 +155,7 @@ function renderModalRendiconto(d) {
             <label class="rend-scelta"><input type="radio" name="rend-tipo" value="sintetico" ${tipo === 'sintetico' ? 'checked' : ''}>
               <span><b>Sintetico</b> · 2–3 pagine<br><small>Riepilogo della cassa, spese per categoria divise tra ordinarie e straordinarie, riparto per condomino.</small></span></label>
             <label class="rend-scelta"><input type="radio" name="rend-tipo" value="dettagliato" ${tipo === 'dettagliato' ? 'checked' : ''}>
-              <span><b>Dettagliato</b><br><small id="rend-det-desc">${descDettaglioRendiconto(anno)}</small></span></label>
+              <span><b>Dettagliato</b><br><small id="rend-det-desc">${descDettaglioRendiconto(anno, d?.preventivo)}</small></span></label>
           </div>
         </div>
         <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:1rem;cursor:pointer">
@@ -172,25 +184,25 @@ function bindSchedaRendiconto() {
   if (!b || state.modal?.type !== 'rendiconto') return;
   const sa = document.getElementById('rend-anno');
   sa.onchange = () => {
-    const a = parseInt(sa.value, 10);
-    document.getElementById('rend-titolo').textContent = nomeDocRendiconto(a);
-    document.getElementById('rend-det-desc').textContent = descDettaglioRendiconto(a);
+    const { anno: a, preventivo } = esercizioScelto();
+    document.getElementById('rend-titolo').textContent = nomeDocRendiconto(a, preventivo);
+    document.getElementById('rend-det-desc').textContent = descDettaglioRendiconto(a, preventivo);
   };
   const be = document.getElementById('btn-rend-email');
   if (be) be.onclick = () => setState({ modal: { type: 'emailRendiconto', data: {
-    anno: parseInt(document.getElementById('rend-anno').value, 10),
+    ...esercizioScelto(),
     tipo: document.querySelector('input[name="rend-tipo"]:checked')?.value || 'sintetico',
     riparto: document.getElementById('rend-riparto').checked,
     note: document.getElementById('rend-note').value.trim(),
   } } });
   const bw = document.getElementById('btn-rend-wa');
   if (bw) bw.onclick = () => {
-    const anno = parseInt(document.getElementById('rend-anno').value, 10);
-    apriWhatsApp('rendiconto', contestoWaRendiconto(anno), 'Rendiconto ' + anno);
+    const { anno, preventivo } = esercizioScelto();
+    apriWhatsApp('rendiconto', contestoWaRendiconto(anno, preventivo), nomeDocRendiconto(anno, preventivo) + ' ' + anno);
   };
   b.onclick = async () => {
     const opts = {
-      anno: parseInt(document.getElementById('rend-anno').value, 10),
+      ...esercizioScelto(),
       tipo: document.querySelector('input[name="rend-tipo"]:checked')?.value || 'sintetico',
       riparto: document.getElementById('rend-riparto').checked,
       note: document.getElementById('rend-note').value.trim(),
@@ -212,25 +224,28 @@ function bindSchedaRendiconto() {
 // ── Documento ────────────────────────────────────────────────────────────
 // conFile: invece di scaricare, restituisce { nome, base64 } da allegare a un'email (js/sezioni/email.js).
 function generaRendicontoPDF(opts, conFile = false) {
-  const d = datiRendiconto(opts.anno);
+  // Bozza (js/sezioni/preventivo.js): stesse spese che la conferma creerà, più il confronto voce per voce.
+  const bozza = opts.bozza ? componiPreventivo(opts.anno, _prev.b) : null;
+  const d = datiRendiconto(opts.anno, { preventivo: opts.preventivo, bozza: bozza?.spese });
   const dettagliato = opts.tipo === 'dettagliato';
+  const iniziato = d.preventivo && opts.anno <= new Date().getFullYear(); // preventivo di un anno già cominciato
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const tab = (o) => window.autoTable(doc, o);
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 15;
   const BLU = [29, 78, 216], INK = [27, 42, 74], GRIGIO = [90, 110, 138], RIGA = [238, 242, 247];
   const ed = state.edifici.find(e => e.id === state.edificioAttivo) || {};
-  const nomeDoc = d.preventivo ? 'Bilancio preventivo' : 'Rendiconto della gestione';
+  const nomeDoc = bozza ? 'Bozza del bilancio preventivo' : d.preventivo ? 'Bilancio preventivo' : 'Rendiconto della gestione';
   let y = M;
 
   // Intestazione
   doc.setTextColor(...BLU).setFont('helvetica', 'bold').setFontSize(9);
-  doc.text((nomeDoc + ' · ' + (dettagliato ? 'dettagliato' : 'sintetico')).toUpperCase(), M, y + 4);
+  doc.text((nomeDoc + (bozza ? '' : ' · ' + (dettagliato ? 'dettagliato' : 'sintetico'))).toUpperCase(), M, y + 4);
   doc.setTextColor(...INK).setFontSize(20);
   doc.text(ed.nome || nomeEdificioAttivo() || 'Condominio', M, y + 14);
   doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...GRIGIO);
   if (ed.indirizzo) doc.text(ed.indirizzo, M, y + 20);
-  const periodo = d.preventivo ? `Esercizio ${d.anno}: 1 gennaio – 31 dicembre ${d.anno} (importi a preventivo)`
+  const periodo = bozza ? `Esercizio ${d.anno}: bozza per discussione, importi indicativi non ancora approvati` : d.preventivo ? `Esercizio ${d.anno}: 1 gennaio – 31 dicembre ${d.anno} (importi a preventivo)`
     : d.inCorso ? `Esercizio ${d.anno}: situazione al ${dataPdf(d.alGiorno)} (esercizio in corso)`
     : `Esercizio ${d.anno}: 1 gennaio – 31 dicembre ${d.anno}`;
   doc.setTextColor(...INK).text(periodo, M, y + 27);
@@ -260,11 +275,17 @@ function generaRendicontoPDF(opts, conFile = false) {
 
   // 1. Riepilogo finanziario
   titolo('1. Riepilogo finanziario', d.preventivo
-    ? 'Previsione della cassa per l\'esercizio: si parte dal saldo stimato a inizio anno (cassa di oggi, meno le spese ancora da pagare, più i versamenti previsti prima di allora).'
+    ? iniziato ? 'Previsione della cassa per l\'esercizio: si parte dalla cassa a inizio anno, con importi a preventivo.'
+    : 'Previsione della cassa per l\'esercizio: si parte dal saldo stimato a inizio anno (cassa di oggi, meno le spese ancora da pagare, più i versamenti previsti prima di allora).'
     : 'Movimenti di cassa effettivi dell\'esercizio: versamenti ricevuti e spese consuntivate.');
-  const righeRiep = d.preventivo ? [
-    ['Saldo stimato a inizio esercizio', euroPdf(d.riporto)],
-    ['+ Versamenti previsti (rate)', euroPdf(d.entratePreviste)],
+  const righeRiep = bozza ? [
+    ['Spese previste', euroPdf(d.uscite)],
+    ['   di cui ordinarie', euroPdf(d.usciteOrd)],
+    ['   di cui straordinarie', euroPdf(d.usciteStr)],
+    [iniziato ? 'Cassa a inizio esercizio' : 'Saldo stimato a inizio esercizio', euroPdf(d.riporto)],
+  ] : d.preventivo ? [
+    [iniziato ? 'Cassa a inizio esercizio' : 'Saldo stimato a inizio esercizio', euroPdf(d.riporto)],
+    [iniziato ? '+ Versamenti dell\'anno (ricevuti e previsti)' : '+ Versamenti previsti (rate)', euroPdf(d.entratePreviste)],
     ['- Spese previste', euroPdf(d.uscite)],
     ['   di cui ordinarie', euroPdf(d.usciteOrd)],
     ['   di cui straordinarie', euroPdf(d.usciteStr)],
@@ -276,7 +297,7 @@ function generaRendicontoPDF(opts, conFile = false) {
     ['   di cui straordinarie', euroPdf(d.usciteStr)],
   ];
   tab({ ...stile, startY: y, head: [['Voce', 'Importo']], body: righeRiep,
-    foot: [[d.preventivo ? 'Saldo previsto a fine esercizio' : d.inCorso ? `Cassa al ${dataPdf(d.alGiorno)}` : 'Cassa a fine esercizio', euroPdf(d.cassaFine)]],
+    foot: [[bozza ? 'Da coprire con le rate' : d.preventivo ? 'Saldo previsto a fine esercizio' : d.inCorso ? `Cassa al ${dataPdf(d.alGiorno)}` : 'Cassa a fine esercizio', euroPdf(bozza ? d.daCoprire : d.cassaFine)]],
     columnStyles: { 1: { ...num, cellWidth: 40 } }, footStyles: { ...stile.footStyles, halign: 'left' },
     didParseCell: (h) => { if (h.section === 'foot' && h.column.index === 1) h.cell.styles.halign = 'right'; if (h.section === 'body' && String(h.cell.raw).startsWith('   ')) h.cell.styles.textColor = GRIGIO; },
   });
@@ -292,10 +313,35 @@ function generaRendicontoPDF(opts, conFile = false) {
     dopo();
   }
 
-  // 2. Spese per categoria
-  titolo('2. Spese per categoria', d.preventivo ? 'Importi a preventivo, divisi tra spese ordinarie e straordinarie.' : 'Preventivo e consuntivo per categoria, divisi tra spese ordinarie e straordinarie. Lo scostamento considera le spese già consuntivate.');
+  // 2. Spese per categoria (nella bozza: confronto voce per voce)
+  if (bozza) tabellaBozza();
+  else titolo('2. Spese per categoria', d.preventivo ? 'Importi a preventivo, divisi tra spese ordinarie e straordinarie.' : 'Preventivo e consuntivo per categoria, divisi tra spese ordinarie e straordinarie. Lo scostamento considera le spese già consuntivate.');
   const righeCat = [];
-  ['ordinaria', 'straordinaria'].forEach(tipo => {
+  function tabellaBozza() {
+    titolo('2. Voci previste', `Spese ordinarie: proposta ${d.anno} a partire dal consuntivo ${bozza.base}${bozza.righe.some(r => r.inclusa && r.aperte) ? ' (per le spese non ancora chiuse, dal loro preventivo)' : ''}. Spese straordinarie: solo quelle previste per il ${d.anno}.`);
+    const righe = [];
+    const segno = (n) => (n > 0.005 ? '+' : '') + euroPdf(Math.abs(n) < 0.005 ? 0 : n);
+    const testata = (t) => righe.push([{ content: t, colSpan: 4, styles: { fontStyle: 'bold', fillColor: [255, 255, 255], textColor: BLU } }]);
+    const grassetto = (r) => righe.push(r.map(v => ({ content: v, styles: { fontStyle: 'bold' } })));
+    const voce = (r) => (r.titolo || '') + (r.motivo ? '\n' + r.motivo : '');
+    const ord = bozza.righe.filter(r => r.tipo === 'ordinaria' && (r.inclusa || r.base)), stra = bozza.righe.filter(r => r.tipo !== 'ordinaria' && r.importo > 0);
+    if (ord.length) {
+      testata('Spese ordinarie');
+      ord.forEach(r => righe.push([voce(r) + (r.inclusa ? '' : `\nNon prevista nel ${d.anno}`), r.base ? euroPdf(r.base) : '—', r.inclusa ? euroPdf(r.importo) : '—', segno((r.inclusa ? r.importo : 0) - r.base)]));
+      grassetto(['Totale ordinarie', euroPdf(bozza.totBase), euroPdf(bozza.totOrd), segno(bozza.totOrd - bozza.totBase)]);
+    }
+    if (stra.length) {
+      testata('Spese straordinarie');
+      stra.forEach(r => righe.push([voce(r), '—', euroPdf(r.importo), '—']));
+      grassetto(['Totale straordinarie', '', euroPdf(bozza.totStr), '']);
+    }
+    tab({ ...stile, startY: y, head: [['Voce', String(bozza.base), 'Proposta ' + d.anno, 'Differenza']], body: righe,
+      foot: [['Totale ' + d.anno, '', euroPdf(bozza.totale), '']],
+      columnStyles: { 1: { ...num, cellWidth: 28 }, 2: { ...num, cellWidth: 30 }, 3: { ...num, cellWidth: 28 } },
+      didParseCell: (h) => { if (h.section !== 'body' && h.column.index >= 1) h.cell.styles.halign = 'right'; } });
+    dopo();
+  }
+  if (!bozza) ['ordinaria', 'straordinaria'].forEach(tipo => {
     const g = d.categorie.filter(c => c.tipo === tipo);
     if (!g.length) return;
     righeCat.push([{ content: tipo === 'ordinaria' ? 'Spese ordinarie' : 'Spese straordinarie', colSpan: d.preventivo ? 3 : 5, styles: { fontStyle: 'bold', fillColor: [255, 255, 255], textColor: BLU } }]);
@@ -310,12 +356,23 @@ function generaRendicontoPDF(opts, conFile = false) {
       didParseCell: (h) => { if (h.section === 'foot' && h.column.index >= 2) h.cell.styles.halign = 'right'; },
     });
     dopo();
-  } else {
+  } else if (!bozza) {
     doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(...GRIGIO).text('Nessuna spesa registrata nell\'esercizio.', M, y + 2); y += 10;
   }
 
   // 3. Riparto per condomino
-  if (opts.riparto && d.riparto.length) {
+  // Bozza: solo la quota prevista, senza i riporti e i saldi personali.
+  if (bozza && opts.riparto && d.riparto.length) {
+    titolo('3. Quota indicativa di ciascuno', 'Quota sulle spese previste, secondo la ripartizione di ogni spesa. Non comprende crediti o arretrati. Le rate e le scadenze si decidono dopo.');
+    const quote = d.riparto.filter(r => r.dovuto > 0.005);
+    const tot = (k) => quote.reduce((a, r) => a + r[k], 0);
+    tab({ ...stile, startY: y, head: [['Condomino', 'Ordinarie', 'Straordinarie', 'Totale', 'In media al mese']],
+      body: quote.map(r => [r.nome + (r.appartamento ? '\n' + r.appartamento : ''), euroPdf(r.ord), euroPdf(r.str), euroPdf(r.dovuto), euroPdf(r.dovuto / 12)]),
+      foot: [['Totale', euroPdf(tot('ord')), euroPdf(tot('str')), euroPdf(tot('dovuto')), euroPdf(tot('dovuto') / 12)]],
+      columnStyles: { 1: num, 2: num, 3: { ...num, fontStyle: 'bold' }, 4: num },
+      didParseCell: (h) => { if (h.section !== 'body' && h.column.index >= 1) h.cell.styles.halign = 'right'; } });
+    dopo();
+  } else if (opts.riparto && d.riparto.length) {
     titolo('3. Riparto per condomino', d.preventivo
       ? 'Quota di ciascuno sulle spese previste e rate già pianificate. Riporto = situazione reale di ciascuno a oggi. Saldo = riporto + rate - quota prevista.'
       : 'Quota di ciascuno sulle spese consuntivate, secondo la ripartizione di ogni spesa. Saldo = riporto dagli anni precedenti + versato - quota; negativo = da versare.');
@@ -382,11 +439,13 @@ function generaRendicontoPDF(opts, conFile = false) {
     righe.forEach(r => { if (y > H - 22) { doc.addPage(); y = M + 4; } doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(...INK).text(r, M, y + 2); y += 4.8; });
     y += 6;
   }
-  if (y > H - 40) { doc.addPage(); y = M + 10; }
-  doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(...INK);
-  doc.text('L\'amministratore', W - M - 70, y + 6);
-  doc.setDrawColor(...GRIGIO).setLineWidth(0.2).line(W - M - 70, y + 20, W - M, y + 20);
-  doc.setFontSize(8.5).setTextColor(...GRIGIO).text(state.user?.nome || '', W - M - 70, y + 25);
+  if (!bozza) { // una bozza non si firma
+    if (y > H - 40) { doc.addPage(); y = M + 10; }
+    doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(...INK);
+    doc.text('L\'amministratore', W - M - 70, y + 6);
+    doc.setDrawColor(...GRIGIO).setLineWidth(0.2).line(W - M - 70, y + 20, W - M, y + 20);
+    doc.setFontSize(8.5).setTextColor(...GRIGIO).text(state.user?.nome || '', W - M - 70, y + 25);
+  }
 
   // Piè di pagina su ogni pagina
   const pagine = doc.getNumberOfPages();
@@ -397,7 +456,7 @@ function generaRendicontoPDF(opts, conFile = false) {
     doc.text(`Pagina ${i} di ${pagine}`, W - M, H - 8, { align: 'right' });
   }
   const pulito = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const nomeFile = `${d.preventivo ? 'Preventivo' : 'Rendiconto'}_${d.anno}_${pulito(ed.nome)}_${dettagliato ? 'dettagliato' : 'sintetico'}.pdf`;
+  const nomeFile = `${bozza ? 'Bozza-preventivo' : d.preventivo ? 'Preventivo' : 'Rendiconto'}_${d.anno}_${pulito(ed.nome)}${bozza ? '' : dettagliato ? '_dettagliato' : '_sintetico'}.pdf`;
   if (conFile) return { nome: nomeFile, base64: doc.output('datauristring').split(',')[1] };
   doc.save(nomeFile);
 }

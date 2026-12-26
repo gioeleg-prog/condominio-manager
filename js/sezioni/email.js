@@ -175,8 +175,17 @@ function schedaEmail({ titolo, intro, oggetto, messaggio, elenco, pref, extraCam
 // ─── Rendiconto PDF ───────────────────────────────────────────────
 function renderModalEmailRendiconto(d) {
   const ed = state.edifici.find(e => e.id === edificioEmail()) || {};
-  const preventivo = d.anno > new Date().getFullYear();
-  const nomeDoc = preventivo ? 'Bilancio preventivo' : 'Rendiconto';
+  const nomeDoc = nomeDocRendiconto(d.anno, d.preventivo);
+  // Bozza ancora da discutere (js/sezioni/preventivo.js): l'email chiede un parere, non annuncia un documento approvato.
+  if (d.bozza) return schedaEmail({
+    titolo: `Invia la bozza del preventivo ${d.anno}`,
+    intro: `Allegato: bozza del preventivo ${d.anno}, con la quota indicativa di ciascuno. Un'email sola, in copia nascosta.`,
+    oggetto: `Bozza del preventivo ${d.anno}${ed.nome ? ' · ' + ed.nome : ''}`,
+    messaggio: `Buongiorno,\nin allegato una prima bozza del preventivo ${d.anno} del condominio, da discutere insieme: gli importi sono indicativi e non ancora approvati.\n\nOsservazioni e proposte sono benvenute.\n\nUn saluto,\nl'amministratore`,
+    elenco: renderSceltaDestinatari('em-rend'),
+    pref: 'em-rend',
+    scarica: '📄 Scarica PDF',
+  });
   return schedaEmail({
     titolo: `Invia il ${nomeDoc.toLowerCase()} ${d.anno}`,
     intro: `Allegato: ${nomeDoc} ${d.anno} ${d.tipo === 'dettagliato' ? 'dettagliato' : 'sintetico'}${d.riparto ? ', con il riparto per condomino' : ', senza riparto'}. Un'email sola, in copia nascosta.`,
@@ -276,7 +285,7 @@ function bindSchedeEmail() {
       _storicoEmail = null;
       setState({ modal: null });
       avvisa(esitoInvio(r));
-      if (tipo === 'emailRendiconto' && r.inviati) proponiWaDopoRendiconto(d.anno, ids.filter(id => !(r.esclusi || []).some(e => String(e.id) === String(id))));
+      if (tipo === 'emailRendiconto' && r.inviati) proponiWaDopoRendiconto(d, ids.filter(id => !(r.esclusi || []).some(e => String(e.id) === String(id))));
     } catch (e) {
       reportClientError('Invio email: ' + (e.message || e), e.stack);
       // Tempo scaduto: parte delle email può essere già partita. Un secondo
