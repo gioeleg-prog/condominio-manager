@@ -490,3 +490,18 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
   .graf-tip { display: none !important; }
   .graf-dati:not([open]) { display: none; }
 }
+
+/* Registro modifiche (js/sezioni/registro.js) */
+.reg-filtri { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-end; margin-bottom: 1rem; padding: 1rem; }
+.reg-filtri .field { margin: 0; flex: 1 1 150px; min-width: 0; }
+.reg-lista { list-style: none; margin: 0 0 1rem; padding: 0 1rem; }
+.reg-lista li { display: flex; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid var(--border); }
+.reg-lista li:last-child { border-bottom: none; }
+.reg-quando { flex: 0 0 130px; font-size: 13px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.reg-testo { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.reg-riga { font-size: 13px; color: var(--text2); margin-top: 3px; }
+.reg-testo summary { cursor: pointer; font-size: 13px; margin-top: 3px; }
+@media (max-width: 768px) {
+  .reg-lista li { flex-direction: column; gap: .2rem; }
+  .reg-quando { flex: none; }
+}

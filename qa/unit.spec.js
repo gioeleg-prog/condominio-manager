@@ -346,7 +346,7 @@ describe('UNIT — guida rapida delle pagine', () => {
   const guida = (page, ruolo) => { app.__set('state', { ...app.__get('state'), page, user: user(ruolo) }); return app.renderGuida(); };
 
   it('ogni pagina del menu ha la sua guida', () => {
-    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'confronto', 'ricerca', 'fornitori', 'vita', 'condomini', 'impostazioni']) {
+    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'confronto', 'ricerca', 'fornitori', 'vita', 'condomini', 'registro', 'impostazioni']) {
       assert.ok(GUIDA[p] && GUIDA[p].titolo && GUIDA[p].breve, 'manca la guida di ' + p);
     }
   });
@@ -376,7 +376,7 @@ describe('UNIT — guida rapida delle pagine', () => {
 describe('UNIT — più anni (anno passato, corrente, prossimo)', () => {
   const Y = new Date().getFullYear();
   const base = (extra) => {
-    const app = loadApp();
+    const app = loadApp({ now: `${Y}-10-15T12:00:00` }); // data fissa: l'esito non cambia con il mese
     app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], filterAnno: Y,
       user: { id: 101, nome: 'A', isAdmin: true, canEdit: true, edificioId: 1 },
       condomini: [{ id: 101, nome: 'A', edificioId: 1 }, { id: 102, nome: 'B', edificioId: 1 }], spese: [], entrate: [], ...extra });
@@ -420,7 +420,7 @@ describe('UNIT — più anni (anno passato, corrente, prossimo)', () => {
   });
   it('ricorrenza con solo consuntivo: le occorrenze successive hanno quell\'importo come preventivo', () => {
     const app = loadApp();
-    const occ = app.generaOccorrenze({ data: `${Y}-11-30`, preventivo: '', consuntivo: '100', frequenza: 'mensile' }, `${Y + 1}-02-28`);
+    const occ = app.generaOccorrenze({ data: `${Y}-11-30`, preventivo: '', consuntivo: '100', frequenza: 'mensile' }, `${Y + 1}-03-01`);
     assert.ok(occ.length >= 3);
     for (const o of occ) { assert.strictEqual(o.preventivo, '100'); assert.strictEqual(o.consuntivo, ''); }
     assert.ok(occ.some((o) => o.data.startsWith(String(Y + 1))), 'deve attraversare il capodanno');
@@ -1824,7 +1824,7 @@ describe('UNIT — riparazione D1: la quota di chi è uscito resta a lui (QA-CON
   const Y = new Date().getFullYear();
   const split = [{ id: 101, perc: 40 }, { id: 102, perc: 30 }, { id: 104, perc: 30 }];
   const mk = (extra = {}) => {
-    const app = loadApp();
+    const app = loadApp({ now: `${Y}-10-15T12:00:00` }); // Anna è uscita a luglio: "oggi" dev'essere dopo
     app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, filterAnni: [Y],
       user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 },
       condomini: [
@@ -3934,5 +3934,293 @@ describe('UNIT — lavori straordinari con delibera: competenza alla data della 
         assert.ok(ro.importo > 0 && !ro.fuoriCompetenza, 'Rossi ' + r.data);
       }
     });
+  });
+});
+
+// 2026-12-26: due difetti del piano rate trovati simulando il 2027. Nessun dato reale.
+describe('UNIT — piano rate: quota non attribuita con due subentri e rate distribuite', () => {
+  const Y = 2027;
+  const split = [{ id: 101, perc: 40 }, { id: 102, perc: 30 }, { id: 104, perc: 30 }];
+  const spesa = (id, data, preventivo) => ({ id, data, titolo: 'S' + id, categoria: 'altro', preventivo: String(preventivo), consuntivo: '', split, edificioId: 1 });
+  // Anna è già uscita (1/2); con `futuro` anche Dora uscirà (1/9) e al suo posto entrerà Elia.
+  const mk = (spese, { futuro = true, now = '2027-03-05T10:00:00', condomini } = {}) => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, filterAnni: [Y],
+      user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 }, spese, entrate: [],
+      condomini: condomini || [
+        { id: 101, nome: 'Anna', edificioId: 1, disabled: true, dataUscita: '2027-02-01' },
+        { id: 103, nome: 'Carlo', edificioId: 1, dataIngresso: '2027-02-01' },
+        { id: 102, nome: 'Bruno', edificioId: 1 },
+        { id: 104, nome: 'Dora', edificioId: 1, ...(futuro ? { dataUscita: '2027-09-01' } : {}) },
+        ...(futuro ? [{ id: 105, nome: 'Elia', edificioId: 1, dataIngresso: '2027-09-01' }] : []),
+      ] });
+    return app;
+  };
+  const mensili = () => ['04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m, i) => spesa(i + 1, `2027-${m}-01`, 200));
+  const cent = (n) => Math.round(n * 100) / 100;
+
+  it('un subentro futuro non nasconde la quota di chi è già uscito: 720 € su 1.800 segnalati con il nome', () => {
+    for (const futuro of [false, true]) {
+      const app = mk(mensili(), { futuro });
+      const piano = app.calcolaPianoRate(Y);
+      assert.ok(Math.abs(piano.totNonAttribuito - 720) <= 0.05, `futuro=${futuro}: ${piano.totNonAttribuito}`);
+      assert.strictEqual(piano.nonAttribuitoDettaglio[0].nome, 'Anna');
+      assert.ok(Math.abs(piano.nonAttribuitoDettaglio[0].importo - 720) <= 0.05);
+      const tot = piano.rate.reduce((a, r) => a + r.importoTotale, 0);
+      assert.ok(Math.abs(tot - 1800) <= 0.05, 'il totale delle rate non torna: ' + tot);
+      for (const r of piano.rate) assert.ok(Math.abs(cent(r.perCondomino.reduce((a, c) => a + c.importo, 0) + r.nonAttribuito - r.importoTotale)) <= 0.01, r.data);
+      const h = app.renderPianoRateBox(Y, true);
+      assert.ok(h.includes('Quota non attribuita') && h.includes('Anna') && h.includes('720,00'));
+    }
+  });
+  it('con un subentro futuro il grafico della cassa conta solo quanto si incassa davvero', () => {
+    const piano = mk(mensili()).calcolaPianoRate(Y);
+    assert.ok(Math.abs(piano.serieMensile[11].saldo - (1080 - 1800)) <= 0.05, String(piano.serieMensile[11].saldo));
+  });
+  it('con solo un subentro futuro (nessuno già uscito) non compare nessuna quota non attribuita', () => {
+    const condomini = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 },
+      { id: 104, nome: 'Dora', edificioId: 1, dataUscita: '2027-09-01' }, { id: 105, nome: 'Elia', edificioId: 1, dataIngresso: '2027-09-01' }];
+    const app = mk(mensili(), { condomini });
+    assert.strictEqual(app.calcolaPianoRate(Y).totNonAttribuito, 0);
+    assert.ok(!app.renderPianoRateBox(Y, true).includes('Quota non attribuita'));
+  });
+  it('una sola grossa spesa a dicembre: tre rate uguali prima della spesa, non quasi tutto sulla prima', () => {
+    const condomini = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 }, { id: 104, nome: 'Dora', edificioId: 1 }];
+    for (const now of ['2026-12-20T10:00:00', '2027-01-02T10:00:00', '2027-05-10T10:00:00', '2027-08-01T10:00:00']) {
+      const piano = mk([spesa(1, '2027-12-01', 1200)], { condomini, now }).calcolaPianoRate(Y);
+      assert.deepStrictEqual(Array.from(piano.rate.map((r) => r.importoTotale)), [400, 400, 400], now);
+      assert.strictEqual(piano.ancoraInRottura, false, now);
+      assert.ok(piano.rate.every((r) => r.data <= '2027-11-16'), now + ' rata a meno di 15 giorni dalla spesa');
+      for (let i = 1; i < 3; i++) assert.ok((piano.rate[i].dataObj - piano.rate[i - 1].dataObj) / 86400000 >= 29.9, now + ' rate troppo vicine');
+    }
+  });
+  it('spesa troppo vicina per distribuire le rate: resta la prima rata rinforzata', () => {
+    const condomini = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 }, { id: 104, nome: 'Dora', edificioId: 1 }];
+    const piano = mk([spesa(1, '2027-12-01', 1200)], { condomini, now: '2027-11-10T10:00:00' }).calcolaPianoRate(Y);
+    assert.ok(piano.rate[0].importoTotale > 1100, String(piano.rate[0].importoTotale));
+    assert.ok(Math.abs(piano.rate.reduce((a, r) => a + r.importoTotale, 0) - 1200) <= 0.05);
+  });
+});
+
+// Decisione del 2026-12-26: con la cassa in rosso le rate coprono le spese più il debito, contato
+// una volta sola, mostrato a parte e chiesto a chi ha l'arretrato. Nessun dato reale.
+describe('UNIT — piano rate con la cassa di partenza in rosso', () => {
+  const Y = 2027;
+  const q = [{ id: 101, perc: 50 }, { id: 102, perc: 30 }, { id: 104, perc: 20 }];
+  const cond = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 }, { id: 104, nome: 'Dora', edificioId: 1 }];
+  const vecchia = (importo, extra = {}) => ({ id: 9, data: '2026-05-10', titolo: 'Vecchia', categoria: 'altro', preventivo: String(importo), consuntivo: String(importo), split: q, edificioId: 1, ...extra });
+  const future = ['04', '07', '10'].map((m, i) => ({ id: i + 1, data: `2027-${m}-10`, titolo: 'S' + m, categoria: 'altro', preventivo: '400', consuntivo: '', split: q, edificioId: 1 }));
+  const versa = (id, importo, data = '2026-05-01') => ({ id: 5000 + id, condominoId: id, importo: String(importo), data, edificioId: 1 });
+  const mk = (extra, now = '2027-01-02T10:00:00') => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, filterAnni: [Y],
+      user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 }, condomini: cond, spese: [], entrate: [], ...extra });
+    return app;
+  };
+  const tot = (p) => Math.round(p.rate.reduce((a, r) => a + r.importoTotale, 0) * 100) / 100;
+  const debiti = (p) => Object.fromEntries(p.rate[0].perCondomino.map((c) => [c.nome, c.debito]));
+
+  it('il debito è contato una volta sola, tutto sulla prima rata, in ogni data', () => {
+    for (const [now, entrate] of [['2026-12-20T10:00:00', []], ['2027-01-02T10:00:00', []], ['2027-03-05T10:00:00', []]]) {
+      for (const buco of [50, 300, 1000]) {
+        const p = mk({ spese: [vecchia(buco), ...future], entrate }, now).calcolaPianoRate(Y);
+        assert.strictEqual(p.debitoPartenza, buco, now);
+        assert.strictEqual(tot(p), 1200 + buco, now + ' ' + buco);
+        assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [400 + buco, 400, 400], now);
+        assert.strictEqual(p.ancoraInRottura, false);
+        assert.strictEqual(p.serieMensile[11].saldo, 0, 'a fine anno la cassa torna a zero');
+      }
+    }
+  });
+  it('lo paga chi ha l\'arretrato, in proporzione; chi è in regola o in credito no', () => {
+    // Quote 500/300/200. Anna versa 200 (deve 300), Bruno 200 (deve 100), Dora 300 (credito 100): cassa -300.
+    const p = mk({ spese: [vecchia(1000), ...future], entrate: [versa(101, 200), versa(102, 200), versa(104, 300)] }).calcolaPianoRate(Y);
+    assert.strictEqual(p.debitoPartenza, 300);
+    assert.deepStrictEqual(debiti(p), { Anna: 225, Bruno: 75, Dora: 0 }); // 300 × 300/400 e 300 × 100/400
+    assert.deepStrictEqual(Array.from(p.rate[0].perCondomino.map((c) => c.importo)), [425, 195, 80]);
+    assert.strictEqual(p.totNonAttribuito, 0);
+  });
+  it('l\'arretrato di chi è uscito resta suo: segnalato con il nome, non addebitato agli altri', () => {
+    const condomini = [{ ...cond[0], disabled: true, dataUscita: '2026-12-01' }, cond[1], cond[2], { id: 103, nome: 'Carlo', edificioId: 1, dataIngresso: '2026-12-01' }];
+    const nuove = future.map((s) => ({ ...s, split: [{ id: 103, perc: 50 }, { id: 102, perc: 30 }, { id: 104, perc: 20 }] }));
+    const app = mk({ condomini, spese: [vecchia(1000), ...nuove], entrate: [versa(102, 300), versa(104, 200)] });
+    const p = app.calcolaPianoRate(Y);
+    assert.strictEqual(p.totNonAttribuito, 500);
+    assert.deepStrictEqual(Array.from(p.nonAttribuitoDettaglio.map((x) => [x.nome, x.importo].join(' '))), ['Anna 500']);
+    assert.deepStrictEqual(debiti(p), { Bruno: 0, Dora: 0, Carlo: 0 });
+    assert.strictEqual(tot(p), 1700);
+    const h = app.renderPianoRateBox(Y, true);
+    assert.ok(h.includes('Quota non attribuita') && h.includes('Anna') && h.includes('500,00'));
+  });
+  it('anno futuro: contano anche le spese ancora aperte e i versamenti previsti prima di quell\'anno', () => {
+    const aperta = vecchia(1000, { consuntivo: '', data: '2026-12-30' });
+    const p = mk({ spese: [aperta, ...future], entrate: [{ ...versa(101, 500, '2026-12-28'), previsionale: true }] }, '2026-12-20T10:00:00').calcolaPianoRate(Y);
+    assert.strictEqual(p.debitoPartenza, 500);
+    assert.deepStrictEqual(debiti(p), { Anna: 0, Bruno: 300, Dora: 200 });
+  });
+  it('cassa in rosso e nessuna spesa prevista: una sola rata per il debito, non "anno coperto"', () => {
+    const p = mk({ spese: [vecchia(900)] }).calcolaPianoRate(Y);
+    assert.strictEqual(p.coperto, false);
+    assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [900]);
+  });
+  it('pochi centesimi di arrotondamento non diventano una rata', () => {
+    const p = mk({ spese: [vecchia(100)], entrate: [versa(101, 99.98)] }).calcolaPianoRate(Y);
+    assert.strictEqual(p.coperto, true);
+  });
+  it('la schermata mostra il debito a parte e le rate create lo riportano nella descrizione', async () => {
+    const app = mk({ spese: [vecchia(300), ...future] });
+    const h = app.renderPianoRateBox(Y, true);
+    assert.ok(h.includes('La cassa parte in rosso di') && h.includes('rosso di cassa') && h.includes('per la cassa in rosso') && h.includes('1500,00'), h.slice(0, 900));
+    let salvate = null;
+    app.save = (k, v) => { if (k === 'cm_entrate') salvate = v; return Promise.resolve(true); };
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    const bottoni = { 'btn-conferma-rate-piano': {} };
+    app.document.getElementById = (id) => bottoni[id] || null;
+    app.document.querySelectorAll = () => [];
+    app.bindAzioniEntrate();
+    await bottoni['btn-conferma-rate-piano'].onclick();
+    assert.strictEqual(salvate.reduce((a, e) => a + parseFloat(e.importo), 0), 1500);
+    const anna = salvate.find((e) => e.condominoId === 101 && e.pianoRataN === 1);
+    assert.strictEqual(anna.importo, '350'); // 200 di quota + 150 di arretrato
+    assert.ok(/arretrato/.test(anna.descrizione));
+    assert.ok(!/arretrato/.test(salvate.find((e) => e.condominoId === 101 && e.pianoRataN === 2).descrizione));
+  });
+  it('con la cassa a zero o positiva il piano non cambia', () => {
+    const p = mk({ spese: future }).calcolaPianoRate(Y);
+    assert.strictEqual(p.debitoPartenza, 0);
+    assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [400, 400, 400]);
+    assert.ok(!mk({ spese: future }).renderPianoRateBox(Y, true).includes('rosso'));
+  });
+});
+
+// Pagina "Registro modifiche" dell'amministratore (js/sezioni/registro.js). Dati inventati.
+describe('UNIT — registro modifiche dell\'amministratore', () => {
+  const COND = [{ id: 101, nome: 'Anna', uid: 'u-anna', edificioId: 1, isAdmin: true }, { id: 102, nome: 'Bruno <b>', uid: 'u-bruno', edificioId: 1 }];
+  const mk = (user = { id: 101, uid: 'u-anna', nome: 'Anna', isAdmin: true, canEdit: true, edificioId: 1 }, extra = {}) => {
+    const app = loadApp({ now: '2027-01-12T10:00:00' });
+    app.__set('state', { ...app.__get('state'), page: 'registro', edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], user, condomini: COND, spese: [], fornitori: [], delibere: [],
+      entrate: [{ id: 7, condominoId: 102, edificioId: 1 }], ...extra });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    return app;
+  };
+  const ts = (n) => ({ toDate: () => new Date(2027, 0, 1, 0, n) });
+  const ev = (n, extra = {}) => ({ type: 'record.updated', buildingId: '1', collection: 'expenses', recordId: '1', titolo: 'Voce ' + n, actorUid: 'u-anna', changes: { titolo: { from: 'a', to: 'b' } }, at: ts(n), ...extra });
+  // Server finto: rispetta condominio, periodo, cursore e limite.
+  const server = (app, tutte, opz = {}) => {
+    const richieste = [];
+    app.window._fb = { db: {}, collection: () => ({}), where: (c, o, v) => ({ w: [c, o, v] }), orderBy: () => ({}), startAfter: (d) => ({ dopo: d }), limit: (n) => ({ n }),
+      query: (_c, ...v) => v,
+      getDocs: async (v) => {
+        richieste.push(v);
+        if (opz.errore) throw opz.errore;
+        if (opz.attesa) await opz.attesa;
+        let l = tutte.slice().sort((a, b) => b.at.toDate() - a.at.toDate());
+        for (const x of v.filter((y) => y.w)) {
+          const [c, o, val] = x.w;
+          l = l.filter((e) => c === 'buildingId' ? e.buildingId === val : o === '>=' ? e.at.toDate() >= val : e.at.toDate() < val);
+        }
+        const cur = v.find((y) => y.dopo);
+        if (cur) l = l.slice(l.indexOf(cur.dopo.e) + 1);
+        return { docs: l.slice(0, v.find((y) => y.n).n).map((e) => ({ e, data: () => e })) };
+      } };
+    return richieste;
+  };
+  const righe = (h) => (h.match(/<li>/g) || []).length;
+
+  it('frasi leggibili: spesa, quote persona per persona, versamento, nomina', () => {
+    const app = mk();
+    const e = ev(1, { titolo: 'Pulizia', changes: { preventivo: { from: '400', to: '450.5' }, data: { from: '2027-01-01', to: '2027-02-01' }, color: { from: 'x', to: 'y' },
+      split: { from: [{ id: 101, perc: 50 }, { id: 102, perc: 30 }], to: [{ id: 101, perc: 50 }, { id: 102, perc: 25.5 }] } } });
+    assert.strictEqual(app.regFrase(e), 'ha modificato la spesa «Pulizia»');
+    assert.deepStrictEqual(Array.from(app.regDettagli(e), (r) => `${r.campo}: ${r.da} → ${r.a}`), ['Preventivo: € 400,00 → € 450,50', 'Data: 01/01/2027 → 01/02/2027', 'Quota di Bruno <b>: 30% → 25,5%']);
+    const v = ev(2, { type: 'record.deleted', collection: 'payments', recordId: '99', titolo: 'Rata 1', changes: {}, riepilogo: { importo: '200', data: '2027-01-10', condominoId: 102 } });
+    assert.strictEqual(app.regFrase(v), 'ha cancellato il versamento «Rata 1» di Bruno <b>');
+    assert.deepStrictEqual(Array.from(app.regDettagli(v), (r) => r.campo + ' ' + r.testo), ['Data 10/01/2027', 'Importo € 200,00']);
+    assert.strictEqual(app.regFrase(ev(3, { collection: 'payments', recordId: '7', titolo: null })), 'ha modificato il versamento di Bruno <b>'); // voce vecchia, senza riepilogo
+    assert.ok(app.regFrase({ type: 'role.nominated', titolo: 'Bruno', role: 'adminEdificio', previousRole: 'member' }).includes('Bruno: amministratore del condominio (prima: in sola lettura)'));
+  });
+  it('voce vecchia con le quote tagliate: lo dice, senza inventare', () => {
+    const r = mk().regDettagli(ev(1, { changes: { split: { from: '[{"id":101,"pe…', to: [{ id: 101, perc: 10 }] } } }));
+    assert.ok(r.length === 1 && /non è stato conservato/.test(r[0].testo));
+  });
+  it('autore: Super Admin, sistema e sconosciuti non prendono mai il nome di un altro', () => {
+    const app = mk();
+    app.__set('SUPER_ADMIN_UID', 'u-super');
+    assert.deepStrictEqual(['u-bruno', 'u-super', 'sistema', 'permessiUsciti', null, 'abcdefghi'].map((u) => app.regChi(u)),
+      ['Bruno <b>', 'Gestore del servizio', 'Sistema (automatico)', 'Sistema (automatico)', 'Autore non registrato', 'Utente non più in elenco (abcdef…)']);
+  });
+  it('i testi sono protetti: niente HTML dai dati', () => {
+    const app = mk();
+    const h = app.registroDettagliHtml(ev(1, { changes: { '<img src=x>': { from: '<script>', to: '"><img onerror=1>' } } }));
+    assert.ok(!/<img|<script/.test(h) && h.includes('&lt;script&gt;'));
+  });
+  it('chi non è amministratore non vede né la pagina né la voce di menu, e non parte nessuna richiesta', async () => {
+    for (const user of [{ id: 102, uid: 'u-bruno', canEdit: true, edificioId: 1 }, { id: 102, uid: 'u-bruno', edificioId: 1 }]) {
+      const app = mk(user);
+      const r = server(app, [ev(1)]);
+      assert.ok(app.renderPage().includes('Accesso non consentito'));
+      assert.ok(!app.renderApp().includes('data-page="registro"'));
+      app.bindAzioniRegistro(); await app.regCarica();
+      assert.strictEqual(r.length, 0);
+    }
+    assert.ok(mk().renderApp().includes('data-page="registro"'));
+  });
+  it('chiede solo il condominio attivo, mostra 50 voci e poi le altre senza doppioni', async () => {
+    const app = mk();
+    const r = server(app, [...Array.from({ length: 230 }, (_, i) => ev(i)), ev(500, { buildingId: '2', titolo: 'ALTRUI' })]);
+    app.renderRegistro();
+    await app.regCarica();
+    assert.deepStrictEqual(Array.from(r[0][0].w), ['buildingId', '==', '1']);
+    let h = app.renderRegistro();
+    assert.ok(righe(h) === 50 && h.includes('Voce 229') && !h.includes('ALTRUI') && h.includes('Mostra altre'));
+    const el = { 'reg-altre': {} };
+    app.document.getElementById = (id) => el[id] || null;
+    app.bindAzioniRegistro();
+    for (let i = 0; i < 4; i++) { el['reg-altre'].onclick(); await new Promise((ok) => setTimeout(ok, 5)); }
+    h = app.renderRegistro();
+    assert.strictEqual(righe(h), 230);
+    assert.strictEqual(new Set(h.match(/Voce \d+/g)).size, 230);
+    assert.ok(!h.includes('id="reg-altre"'));
+  });
+  it('filtro raro: al massimo 1000 voci per tocco, poi "Cerca più indietro" prosegue', async () => {
+    const app = mk();
+    const r = server(app, [ev(0, { collection: 'minutes', titolo: 'Verbale raro' }), ...Array.from({ length: 1300 }, (_, i) => ev(i + 1))]);
+    app.renderRegistro();
+    app.__get('_reg').tipo = 'minutes';
+    await app.regCarica();
+    assert.strictEqual(r.length, 5);
+    assert.ok(app.renderRegistro().includes('Cerca più indietro'));
+    await app.regCarica();
+    const h = app.renderRegistro();
+    assert.ok(righe(h) === 1 && h.includes('Verbale raro') && !h.includes('id="reg-altre"'));
+  });
+  it('periodo: il giorno "Al" è compreso', async () => {
+    const app = mk();
+    server(app, [ev(1), ev(60 * 24 + 5), ev(60 * 48 + 5)]); // 1, 2 e 3 gennaio
+    app.renderRegistro();
+    Object.assign(app.__get('_reg'), { dal: '2027-01-02', al: '2027-01-02' });
+    await app.regCarica();
+    assert.deepStrictEqual(Array.from(app.__get('_reg').voci, (e) => e.titolo), ['Voce ' + (60 * 24 + 5)]);
+  });
+  it('cambio di condominio o di persona: si riparte da zero e una risposta in ritardo non entra', async () => {
+    const app = mk();
+    let via; const attesa = new Promise((ok) => { via = ok; });
+    server(app, [ev(1)], { attesa });
+    app.renderRegistro();
+    const p = app.regCarica();
+    app.setState({ edificioAttivo: 2 });
+    app.renderRegistro();
+    via(); await p;
+    assert.strictEqual(app.__get('_reg').voci.length, 0);
+  });
+  it('errore: messaggio, "Riprova" e nessun ciclo di richieste', async () => {
+    const app = mk();
+    const r = server(app, [], { errore: Object.assign(new Error('x'), { code: 'permission-denied' }) });
+    app.renderRegistro();
+    await app.regCarica();
+    app.bindAzioniRegistro(); app.bindAzioniRegistro();
+    assert.strictEqual(r.length, 1);
+    const h = app.renderRegistro();
+    assert.ok(h.includes('esci e rientra') && h.includes('Riprova') && !h.includes('Nessuna modifica registrata'));
   });
 });

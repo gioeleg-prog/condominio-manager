@@ -291,9 +291,14 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    // Audit trail: append-only, scritto solo da Cloud Functions.
+    // Audit trail: append-only, scritto solo da Cloud Functions. L'amministratore di un
+    // condominio legge solo le voci del suo (decisione del 2026-12-26, pagina "Registro
+    // modifiche"): la richiesta deve filtrare per buildingId, altrimenti è negata. Editor e
+    // condomini no: le voci riportano anche i vecchi recapiti.
     match /auditEvents/{eventId} {
-      allow read: if isSuperAdmin();
+      allow read: if isSuperAdmin()
+        || (isSignedIn() && role() == 'adminEdificio' && myBuildingId() is string
+            && resource.data.buildingId == myBuildingId());
       allow write: if false;
     }
 

@@ -14,6 +14,18 @@ function appScripts(file = 'index.html') {
     .filter((f) => !/^js\/config(\.staging)?\.js$/.test(f));
 }
 
+// `now` (es. '2026-10-15T12:00:00'): l'app crede che oggi sia quel giorno. Serve ai
+// test che parlano di "già uscito" o "rata futura", altrimenti l'esito cambia nel corso
+// dell'anno (2026-12-26: test rossi da soli a dicembre e a gennaio).
+function dataFinta(now) {
+  if (!now) return Date;
+  const fisso = new Date(now).getTime();
+  return class extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(fisso); }
+    static now() { return fisso; }
+  };
+}
+
 function loadApp({ file = 'index.html', now } = {}) {
   const files = appScripts(file);
   if (!files.length) throw new Error('Nessuno script dell\'app trovato in ' + file);
@@ -22,7 +34,7 @@ function loadApp({ file = 'index.html', now } = {}) {
     addEventListener() {}, querySelectorAll: () => [], querySelector: () => null, setAttribute() {} });
   const downloads = [];
   const sandbox = {
-    console, setTimeout, clearTimeout, Intl, Date, Math, JSON, Promise,
+    console, setTimeout, clearTimeout, Intl, Date: dataFinta(now), Math, JSON, Promise,
     alert: (m) => sandbox.__alerts.push(m), __alerts: [], confirm: () => true,
     document: { getElementById: () => null, addEventListener() {}, querySelectorAll: () => [],
       querySelector: () => null, body: el(), documentElement: el(),

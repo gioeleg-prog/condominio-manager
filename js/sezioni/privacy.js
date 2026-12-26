@@ -34,6 +34,7 @@ L'accettazione di questa informativa al primo accesso è una **presa visione**, 
 ## Chi vede i dati
 - L'amministratore del condominio e chi ha il ruolo di "Modifica", per le funzioni che gli sono assegnate.
 - Gli altri condomini vedono nomi, appartamenti e quote; **email e numeri di telefono li vedono solo l'amministratore e chi ha "Modifica"**. [Verificare con il titolare che l'attuale visibilità delle quote tra condomini sia coerente con quanto deciso in assemblea.]
+- Il **registro delle modifiche** (chi ha cambiato cosa e quando, con i valori precedenti, recapiti compresi) lo vedono solo gli amministratori del condominio e il gestore dell'applicazione.
 - Fornitori tecnici che trattano i dati per conto del titolare: **Google (Firebase, Google Cloud, Gmail e Google Drive)**, per archiviazione, accesso, invio delle email e copia di sicurezza. I dati del database sono archiviati in Europa (Firestore, regione multi-regionale EU) e le funzioni del servizio girano in Belgio (europe-west1). [Verificare con il titolare l'accordo sul trattamento dei dati con Google e la regione dell'archivio dei file allegati.]
 
 ## Trasferimenti fuori dall'Unione europea
