@@ -372,10 +372,28 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       await scriviEvento(admin, '', '', { type: 'record.updated', recordId: 'dup-prova' }); // senza id dell'evento: come prima
       assert.strictEqual((await auditOf('dup-prova')).length, 3);
     });
-    it('AUD-03 il registro non è leggibile né scrivibile da un adminEdificio', async () => {
+    it('AUD-03 un adminEdificio legge solo le voci del suo condominio e non può scrivere nel registro', async () => {
       const a = await as('admin1@qa.test');
-      assert.ok(await denied(fs.getDocs(fs.collection(a.db, 'auditEvents'))));
-      assert.ok(await denied(fs.addDoc(fs.collection(a.db, 'auditEvents'), { type: 'falso' })));
+      const reg = fs.collection(a.db, 'auditEvents');
+      const sue = await fs.getDocs(fs.query(reg, fs.where('buildingId', '==', '1'), fs.orderBy('at', 'desc'), fs.limit(200)));
+      assert.ok(sue.size > 0 && sue.docs.every((d) => d.data().buildingId === '1'));
+      assert.ok(await denied(fs.getDocs(reg)));
+      assert.ok(await denied(fs.getDocs(fs.query(reg, fs.where('buildingId', '==', '2')))));
+      assert.ok(await denied(fs.addDoc(reg, { type: 'falso', buildingId: '1' })));
+    });
+    it('AUD-07 quote: solo le righe cambiate, intere anche con 60 condomini; riepilogo di importo e persona', async () => {
+      const t = new Date();
+      const split = Array.from({ length: 60 }, (_, i) => ({ id: 1700000000000 + i, perc: 1.66, locked: false }));
+      const base = { id: 9620, edificioId: 1, titolo: 'Tante quote', data: '2026-05-01', preventivo: '100', _createdBy: 'u-editor1', _createdAt: t, _updatedBy: 'u-editor1', _deleted: false };
+      await admin.doc('buildings/1/expenses/9620').set({ ...base, split, _updatedAt: t });
+      const dopo = split.map((x, i) => i === 40 ? { ...x, perc: 2.5 } : x).filter((x, i) => i !== 59);
+      await admin.doc('buildings/1/expenses/9620').set({ ...base, split: dopo, _updatedAt: new Date() });
+      const ev = await waitFor(async () => (await auditOf(9620)).find((e) => e.type === 'record.updated'), 30000);
+      assert.deepStrictEqual(ev.changes.split, { from: [{ id: 1700000000040, perc: 1.66 }, { id: 1700000000059, perc: 1.66 }], to: [{ id: 1700000000040, perc: 2.5 }] });
+      assert.deepStrictEqual(ev.riepilogo, { data: '2026-05-01', preventivo: '100' });
+      await admin.doc('buildings/1/payments/9621').set({ id: 9621, edificioId: 1, condominoId: 103, importo: '50', data: '2026-05-02', descrizione: 'Rata', _createdBy: 'u-editor1', _createdAt: t, _updatedBy: 'u-editor1', _updatedAt: t, _deleted: false });
+      const ver = await waitFor(async () => (await auditOf(9621))[0], 30000);
+      assert.deepStrictEqual([ver.type, ver.titolo, ver.riepilogo], ['record.created', 'Rata', { data: '2026-05-02', importo: '50', condominoId: 103 }]);
     });
   });
 

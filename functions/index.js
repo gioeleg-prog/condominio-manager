@@ -402,7 +402,11 @@ async function registraModifica(event) {
     if (k.startsWith('_')) continue;
     const a = stableStringify(before?.[k]);
     const b = stableStringify(after?.[k]);
-    if (a !== b) changes[k] = { from: clip(before?.[k]), to: clip(after?.[k]) };
+    if (a === b) continue;
+    // Quote: solo le righe con la percentuale cambiata, mai tagliate a metà (con molti
+    // condomini l'elenco intero superava MAX_VALUE_LEN e diventava illeggibile).
+    changes[k] = k === 'split' && (Array.isArray(before?.[k]) || Array.isArray(after?.[k]))
+      ? quoteCambiate(before?.[k], after?.[k]) : { from: clip(before?.[k]), to: clip(after?.[k]) };
   }
   if (type === 'updated' && !Object.keys(changes).length) return;
 
@@ -415,6 +419,7 @@ async function registraModifica(event) {
     titolo: clip(labelOf(after) ?? labelOf(before)),
     actorUid: actor,
     changes: type === 'updated' || type === 'restored' ? changes : {},
+    riepilogo: riepilogoDi(after ?? before),
     at: FieldValue.serverTimestamp(),
   });
 
@@ -443,7 +448,28 @@ async function registraModifica(event) {
 }
 
 function labelOf(r) {
-  return r ? (r.titolo ?? r.nome ?? r.descrizioneSintetica ?? null) : null;
+  return r ? (r.titolo ?? r.nome ?? r.descrizioneSintetica ?? r.descrizione ?? null) : null;
+}
+
+// Pochi dati per capire di cosa parla la voce anche quando il record non c'è più
+// (es. "versamento cancellato: 200 € del 10/01, di chi").
+function riepilogoDi(r) {
+  const out = {};
+  for (const k of ['data', 'importo', 'preventivo', 'consuntivo', 'condominoId']) {
+    if (r?.[k] !== undefined && r[k] !== null && r[k] !== '') out[k] = clip(r[k]);
+  }
+  return out;
+}
+
+const MAX_RIGHE_QUOTE = 300;
+function quoteCambiate(prima, dopo) {
+  const righe = (l) => new Map((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object')
+    .map((x) => [String(x.id), { id: x.id ?? null, perc: x.perc ?? null }]));
+  const a = righe(prima), b = righe(dopo);
+  const perc = (x) => (x ? parseFloat(x.perc) || 0 : null);
+  const ids = [...new Set([...a.keys(), ...b.keys()])].filter((id) => perc(a.get(id)) !== perc(b.get(id))).slice(0, MAX_RIGHE_QUOTE);
+  const scelte = (m) => ids.filter((id) => m.has(id)).map((id) => m.get(id));
+  return { from: scelte(a), to: scelte(b) };
 }
 
 function clip(v) {

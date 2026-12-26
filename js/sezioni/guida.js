@@ -228,7 +228,7 @@ const GUIDA = {
     ],
     sapere: [
       '<b>Lettura</b>: solo consultazione. <b>Modifica</b>: inserisce spese, entrate e fornitori. <b>Amm. Edificio</b>: gestisce anche persone e comunicazioni.',
-      ['admin', 'Un amministratore del condominio può nominare altri amministratori o dare "Modifica": ogni nomina resta nel registro delle modifiche del servizio, con chi l\'ha fatta. Il ruolo si cambia dalla scheda (Modifica) o dal menu Ruolo in Impostazioni e vale subito sul server: chi ha l\'app aperta lo vede al prossimo accesso, o al più tardi entro un\'ora. Puoi assegnare solo Lettura, Modifica e Amm. Edificio, e solo a persone del tuo condominio; il tuo ruolo lo cambia un altro amministratore o il Super Admin.'],
+      ['admin', 'Un amministratore del condominio può nominare altri amministratori o dare "Modifica": ogni nomina resta in "Registro modifiche", con chi l\'ha fatta. Il ruolo si cambia dalla scheda (Modifica) o dal menu Ruolo in Impostazioni e vale subito sul server: chi ha l\'app aperta lo vede al prossimo accesso, o al più tardi entro un\'ora. Puoi assegnare solo Lettura, Modifica e Amm. Edificio, e solo a persone del tuo condominio; il tuo ruolo lo cambia un altro amministratore o il Super Admin.'],
       ['super', 'Informativa privacy: in Impostazioni c\'è una bozza modificabile (titoli con ##, elenchi con -, grassetto con **) con anteprima e il conteggio delle parti [ ] ancora da compilare. La vedi e la modifichi solo tu; gli altri utenti non la vedono e il login non la richiama finché non la pubblichiamo.'],
       ['super', 'Le nomine fatte dagli amministratori compaiono in Impostazioni › Stato del servizio › Registro modifiche come "Nomina" e "Ruolo assegnato", con chi le ha fatte.'],
       ['admin', 'Un\'email vale per un solo condominio: se è già usata da una persona di un altro condominio, al salvataggio l\'app ti avvisa. Puoi salvare lo stesso (le email le riceverà), ma con quell\'email la persona continuerà a entrare nell\'altro condominio.'],
@@ -241,6 +241,26 @@ const GUIDA = {
       ['admin', 'Rate previste e subentri: nel Piano rate chi esce non ha rate con scadenza dopo l\'uscita e chi entra non ne ha prima dell\'ingresso (i versamenti previsionali già creati restano, ma vuoti e con la scritta "fuori competenza"). Ognuno paga in rate la propria quota di competenza, con le scadenze in cui c\'è. Se nel suo periodo non cade nessuna rata, il piano non ne aggiunge: la quota resta da regolare quando inserisci la prossima rata o spesa. I versamenti già incassati non vengono mai toccati. I rendiconti degli anni chiusi non si toccano.'],
       ['admin', 'Spese con ripartizione scritta a mano: al salvataggio l\'app ti avvisa se una quota è assegnata a chi in quella data non fa parte del condominio, o se manca la quota a chi c\'è. È solo un avviso: se è voluto puoi salvare lo stesso.'],
       ['admin', 'Lavori straordinari con delibera (dal 2027): in una spesa straordinaria scegli la "Delibera di riferimento", cioè quella che approva intervento, impresa e prezzo. Il lavoro è di chi era proprietario alla data della delibera, anche se il lavoro e le rate arrivano dopo una vendita: la quota resta a lui sulle rate dopo l\'uscita e il nuovo proprietario non la paga (nel subentro, le spese con delibera non passano a chi entra). Senza delibera collegata la spesa segue il giorno, e l\'app te lo segnala. Prima di archiviare chi esce o di registrare un subentro, l\'app elenca i lavori deliberati a suo carico, con i versamenti ricevuti da lui e le rate ancora da incassare. Il condominio può comunque chiedere il pagamento al nuovo proprietario per l\'esercizio in corso e il precedente, che poi si rivale sul venditore. Un accordo diverso nel rogito vale solo tra venditore e acquirente: in quel caso scrivi la ripartizione a mano. Le spese del 2026 non cambiano.'],
+    ],
+  },
+  registro: {
+    titolo: 'Registro modifiche',
+    breve: 'Chi ha aggiunto, modificato o cancellato cosa nel tuo condominio, dalla più recente.',
+    trovi: [
+      'Per ogni voce: data e ora, chi l\'ha fatta, che cosa ha toccato e i valori prima → dopo. Se cambia la ripartizione di una spesa vedi la quota di ogni persona.',
+      'Spese, versamenti, fornitori, condomini e contatti, avvisi, verbali, lavori, delibere, nomine e permessi, impostazioni del condominio.',
+    ],
+    fare: [
+      ['Cercare una modifica', 'Usa "Che cosa", "Chi" e le date "Dal" e "Al"; "✕ Reset" li azzera.'],
+      ['Vedere le più vecchie', 'In fondo, "Mostra altre" aggiunge 50 voci. Con i filtri può comparire "Cerca più indietro": prosegue la ricerca nel passato.'],
+      ['Vedere le ultime novità', '"↻ Aggiorna": l\'elenco non si aggiorna da solo e una modifica appena fatta può comparire dopo qualche secondo.'],
+    ],
+    sapere: [
+      'È in sola lettura: nessuno può modificare o cancellare le voci dall\'app. Per correggere un dato vai nella sua pagina: anche la correzione resterà nel registro.',
+      'Lo vedono solo gli amministratori del condominio e il gestore del servizio, mai chi ha "Modifica" o "Lettura": contiene anche i vecchi recapiti. Vedi anche le modifiche precedenti alla tua nomina.',
+      '"Gestore del servizio" è il Super Admin. "Utente non più in elenco" è un account che oggi non è collegato a nessun condomino.',
+      'I nomi delle persone sono quelli di oggi. In alcune voci vecchie, con molti condomini, il dettaglio delle quote non è disponibile.',
+      'Le categorie di spesa e gli accessi non sono in questo registro.',
     ],
   },
   impostazioni: {

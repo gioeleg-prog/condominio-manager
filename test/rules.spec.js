@@ -1104,3 +1104,49 @@ describe('Storage: i file fuori dallo spazio allegati non sono leggibili (DAT-00
     await assertFails(as('u_altro', { role: 'member', buildingId: '2' }).ref('buildings/1/allegati/x.pdf').getMetadata());
   });
 });
+
+// Decisione del 2026-12-26: l'amministratore legge il registro del suo condominio, e solo quello.
+describe('auditEvents: registro modifiche', () => {
+  const ctx = (uid, claims) => testEnv.authenticatedContext(uid, claims).firestore();
+  const A1 = () => ctx('u_admin', { role: 'adminEdificio', buildingId: 'b1' });
+  const del = (db, b) => db.collection('auditEvents').where('buildingId', '==', b).orderBy('at', 'desc').limit(200);
+  beforeEach(() => testEnv.withSecurityRulesDisabled(async (c) => {
+    const col = c.firestore().collection('auditEvents');
+    await col.doc('e1').set({ type: 'record.updated', buildingId: 'b1', at: new Date(1000) });
+    await col.doc('e2').set({ type: 'record.updated', buildingId: 'b2', at: new Date(2000) });
+    await col.doc('e3').set({ type: 'role.assigned', buildingId: null, at: new Date(3000) });
+    await col.doc('e4').set({ type: 'backup.restored', at: new Date(4000) });
+  }));
+  it('l\'amministratore legge le voci del suo condominio, anche per periodo', async () => {
+    const r = await assertSucceeds(del(A1(), 'b1').get());
+    if (r.size !== 1) throw new Error('attesa 1 voce, trovate ' + r.size);
+    await assertSucceeds(A1().collection('auditEvents').doc('e1').get());
+    await assertSucceeds(A1().collection('auditEvents').where('buildingId', '==', 'b1').where('at', '>=', new Date(0)).where('at', '<', new Date(9000)).orderBy('at', 'desc').get());
+  });
+  it('NON legge un altro condominio, le voci globali o tutto il registro', async () => {
+    await assertFails(del(A1(), 'b2').get());
+    await assertFails(A1().collection('auditEvents').orderBy('at', 'desc').limit(200).get());
+    await assertFails(A1().collection('auditEvents').where('buildingId', 'in', ['b1', 'b2']).get());
+    for (const id of ['e2', 'e3', 'e4']) await assertFails(A1().collection('auditEvents').doc(id).get());
+  });
+  it('un permesso senza condominio non apre le voci globali', async () => {
+    for (const claims of [{ role: 'adminEdificio' }, { role: 'adminEdificio', buildingId: null }]) {
+      await assertFails(ctx('u_x', claims).collection('auditEvents').doc('e3').get());
+      await assertFails(ctx('u_x', claims).collection('auditEvents').where('buildingId', '==', null).get());
+    }
+  });
+  it('editor, condomini e non autenticati NON lo leggono', async () => {
+    for (const role of ['editor', 'member']) await assertFails(del(ctx('u_' + role, { role, buildingId: 'b1' }), 'b1').get());
+    await assertFails(del(ctx('u_niente', {}), 'b1').get());
+    await assertFails(del(testEnv.unauthenticatedContext().firestore(), 'b1').get());
+  });
+  it('nessuno lo scrive, nemmeno il superAdmin, che però lo legge tutto', async () => {
+    const S = ctx('u_super', { role: 'superAdmin' });
+    await assertSucceeds(S.collection('auditEvents').orderBy('at', 'desc').limit(200).get());
+    for (const db of [S, A1()]) {
+      await assertFails(db.collection('auditEvents').add({ type: 'falso', buildingId: 'b1' }));
+      await assertFails(db.collection('auditEvents').doc('e1').update({ type: 'falso' }));
+      await assertFails(db.collection('auditEvents').doc('e1').delete());
+    }
+  });
+});

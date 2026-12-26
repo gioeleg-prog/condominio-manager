@@ -108,7 +108,7 @@ function opsWho(uid) {
 }
 
 const OPS_COLL = { expenses: 'Spesa', payments: 'Versamento', suppliers: 'Fornitore', members: 'Condomino', contatti: 'Contatti del condomino',
-  notices: 'Avviso', minutes: 'Verbale', works: 'Lavoro', resolutions: 'Delibera' };
+  notices: 'Avviso', minutes: 'Verbale', works: 'Lavoro', resolutions: 'Delibera', impostazioni: 'Impostazioni' };
 
 const OPS_TYPE = { 'record.created': 'Creato', 'record.updated': 'Modificato', 'record.deleted': 'Cancellato',
   'record.restored': 'Ripristinato', 'record.purged': 'Eliminato definitivamente', 'role.assigned': 'Ruolo assegnato',
@@ -169,8 +169,7 @@ function renderOpsSection() {
       <div class="ops-table-wrap" tabindex="0" role="region" aria-label="Registro modifiche"><table>
         <thead><tr><th>Quando</th><th>Condominio</th><th>Azione</th><th>Cosa</th><th>Chi</th><th>Dettagli</th></tr></thead>
         <tbody>${rows.length ? rows.map(e => {
-          const changes = Object.entries(e.changes || {}).slice(0, 6)
-            .map(([k, v]) => `<div><strong>${esc(k)}</strong>: ${esc(opsVal(v.from))} → ${esc(opsVal(v.to))}</div>`).join('');
+          const changes = registroDettagliHtml(e); // stesse parole della pagina dell'amministratore (registro.js)
           const cosa = e.type === 'role.assigned' ? `${esc(e.role)} a ${esc(opsWho(e.targetUid))}`
             : e.type === 'role.nominated' ? `«${esc(opsVal(e.titolo))}» nominato ${esc(OPS_RUOLO[e.role] || e.role)} da ${esc(opsWho(e.actorUid))}`
             : e.type === 'role.reduced' || e.type === 'role.revoked' ? `${esc(opsWho(e.targetUid))}: da ${esc(OPS_RUOLO[e.previousRole] || e.previousRole)} a ${e.role ? esc(OPS_RUOLO[e.role] || e.role) : 'nessun accesso'}`
