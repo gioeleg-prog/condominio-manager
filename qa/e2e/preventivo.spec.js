@@ -25,6 +25,31 @@ test('Prepara preventivo: bozza salvata, PDF, conferma e spese visibili solo dop
   await page.locator('[data-pv-unisci="o|luce_comuni|*"]').click();
   await expect(page.locator('[data-pv-dividi="o|luce_comuni|*"]')).toBeVisible();
   await page.evaluate(() => { state.spese = state.spese.filter((s) => s.id !== 'prova-enel'); render(); });
+  // Quando si paga: quante spese e di quanto, con le cifre che si ritoccano e il totale che segue.
+  const luce = page.locator('[data-prev-riga="o|luce_comuni|*"]'), quante = () => page.evaluate(() => { const c = componiPreventivo(_prev.anno, _prev.b); return singoleSpese(c.anno, c.righe.find((r) => r.k === 'o|luce_comuni|*')).map((s) => s.importo); });
+  await luce.locator('[data-pv="cadenza"]').selectOption('m1');
+  await expect(luce.locator('.pv-volte')).toContainText('12 spese da');
+  await luce.locator('[data-pv-ognuna]').fill('50');
+  await expect(luce.locator('[data-pv-ognuna]')).toBeFocused();
+  await expect(luce.locator('[data-pv="importo"]')).toHaveValue('600');
+  await luce.locator('.pv-date summary').click();
+  await luce.locator('[data-pv-singola="0"]').fill('80');
+  await expect(luce.locator('[data-pv-singola="0"]')).toBeFocused();
+  await luce.locator('[data-pv-singola="1"]').fill('0');
+  await expect(luce.locator('[data-pv="importo"]')).toHaveValue('580');
+  await expect(luce.locator('.pv-volte')).toContainText('11 spese');
+  expect(await quante()).toEqual([80, 0, ...Array(10).fill(50)]);
+  if (process.env.FOTO2) { await luce.screenshot({ path: process.env.FOTO2 }); await page.setViewportSize({ width: 390, height: 844 }); await luce.screenshot({ path: process.env.FOTO2.replace('.png', '-tel.png') }); await page.setViewportSize({ width: 1280, height: 800 }); }
+  await page.locator('#pv-salva').click();
+  await expect(page.locator('body')).toContainText('Bozza salvata');
+  await page.evaluate(() => { _prev = null; render(); });
+  await expect(luce.locator('[data-pv="importo"]')).toHaveValue('580');
+  expect(await quante()).toEqual([80, 0, ...Array(10).fill(50)]);
+  await luce.locator('.pv-date summary').click();
+  await luce.locator('[data-pv-ridividi]').click();
+  await expect(luce.locator('.pv-volte')).toContainText('12 spese da');
+  await expect(luce.locator('[data-pv-ridividi]')).toHaveCount(0);
+  await page.locator('#pv-azzera').click();
   await page.locator('[data-pv-aggiungi="straordinaria"]').click();
   await page.locator('#pv-conferma').click();
   await expect(page.locator('body')).toContainText('Completa titolo e importo');
