@@ -376,7 +376,7 @@ describe('UNIT — guida rapida delle pagine', () => {
 describe('UNIT — più anni (anno passato, corrente, prossimo)', () => {
   const Y = new Date().getFullYear();
   const base = (extra) => {
-    const app = loadApp();
+    const app = loadApp({ now: `${Y}-10-15T12:00:00` }); // data fissa: l'esito non cambia con il mese
     app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], filterAnno: Y,
       user: { id: 101, nome: 'A', isAdmin: true, canEdit: true, edificioId: 1 },
       condomini: [{ id: 101, nome: 'A', edificioId: 1 }, { id: 102, nome: 'B', edificioId: 1 }], spese: [], entrate: [], ...extra });
@@ -420,7 +420,7 @@ describe('UNIT — più anni (anno passato, corrente, prossimo)', () => {
   });
   it('ricorrenza con solo consuntivo: le occorrenze successive hanno quell\'importo come preventivo', () => {
     const app = loadApp();
-    const occ = app.generaOccorrenze({ data: `${Y}-11-30`, preventivo: '', consuntivo: '100', frequenza: 'mensile' }, `${Y + 1}-02-28`);
+    const occ = app.generaOccorrenze({ data: `${Y}-11-30`, preventivo: '', consuntivo: '100', frequenza: 'mensile' }, `${Y + 1}-03-01`);
     assert.ok(occ.length >= 3);
     for (const o of occ) { assert.strictEqual(o.preventivo, '100'); assert.strictEqual(o.consuntivo, ''); }
     assert.ok(occ.some((o) => o.data.startsWith(String(Y + 1))), 'deve attraversare il capodanno');
@@ -1824,7 +1824,7 @@ describe('UNIT — riparazione D1: la quota di chi è uscito resta a lui (QA-CON
   const Y = new Date().getFullYear();
   const split = [{ id: 101, perc: 40 }, { id: 102, perc: 30 }, { id: 104, perc: 30 }];
   const mk = (extra = {}) => {
-    const app = loadApp();
+    const app = loadApp({ now: `${Y}-10-15T12:00:00` }); // Anna è uscita a luglio: "oggi" dev'essere dopo
     app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, filterAnni: [Y],
       user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 },
       condomini: [
@@ -3934,5 +3934,70 @@ describe('UNIT — lavori straordinari con delibera: competenza alla data della 
         assert.ok(ro.importo > 0 && !ro.fuoriCompetenza, 'Rossi ' + r.data);
       }
     });
+  });
+});
+
+// 2026-12-26: due difetti del piano rate trovati simulando il 2027. Nessun dato reale.
+describe('UNIT — piano rate: quota non attribuita con due subentri e rate distribuite', () => {
+  const Y = 2027;
+  const split = [{ id: 101, perc: 40 }, { id: 102, perc: 30 }, { id: 104, perc: 30 }];
+  const spesa = (id, data, preventivo) => ({ id, data, titolo: 'S' + id, categoria: 'altro', preventivo: String(preventivo), consuntivo: '', split, edificioId: 1 });
+  // Anna è già uscita (1/2); con `futuro` anche Dora uscirà (1/9) e al suo posto entrerà Elia.
+  const mk = (spese, { futuro = true, now = '2027-03-05T10:00:00', condomini } = {}) => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, filterAnni: [Y],
+      user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 }, spese, entrate: [],
+      condomini: condomini || [
+        { id: 101, nome: 'Anna', edificioId: 1, disabled: true, dataUscita: '2027-02-01' },
+        { id: 103, nome: 'Carlo', edificioId: 1, dataIngresso: '2027-02-01' },
+        { id: 102, nome: 'Bruno', edificioId: 1 },
+        { id: 104, nome: 'Dora', edificioId: 1, ...(futuro ? { dataUscita: '2027-09-01' } : {}) },
+        ...(futuro ? [{ id: 105, nome: 'Elia', edificioId: 1, dataIngresso: '2027-09-01' }] : []),
+      ] });
+    return app;
+  };
+  const mensili = () => ['04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m, i) => spesa(i + 1, `2027-${m}-01`, 200));
+  const cent = (n) => Math.round(n * 100) / 100;
+
+  it('un subentro futuro non nasconde la quota di chi è già uscito: 720 € su 1.800 segnalati con il nome', () => {
+    for (const futuro of [false, true]) {
+      const app = mk(mensili(), { futuro });
+      const piano = app.calcolaPianoRate(Y);
+      assert.ok(Math.abs(piano.totNonAttribuito - 720) <= 0.05, `futuro=${futuro}: ${piano.totNonAttribuito}`);
+      assert.strictEqual(piano.nonAttribuitoDettaglio[0].nome, 'Anna');
+      assert.ok(Math.abs(piano.nonAttribuitoDettaglio[0].importo - 720) <= 0.05);
+      const tot = piano.rate.reduce((a, r) => a + r.importoTotale, 0);
+      assert.ok(Math.abs(tot - 1800) <= 0.05, 'il totale delle rate non torna: ' + tot);
+      for (const r of piano.rate) assert.ok(Math.abs(cent(r.perCondomino.reduce((a, c) => a + c.importo, 0) + r.nonAttribuito - r.importoTotale)) <= 0.01, r.data);
+      const h = app.renderPianoRateBox(Y, true);
+      assert.ok(h.includes('Quota non attribuita') && h.includes('Anna') && h.includes('720,00'));
+    }
+  });
+  it('con un subentro futuro il grafico della cassa conta solo quanto si incassa davvero', () => {
+    const piano = mk(mensili()).calcolaPianoRate(Y);
+    assert.ok(Math.abs(piano.serieMensile[11].saldo - (1080 - 1800)) <= 0.05, String(piano.serieMensile[11].saldo));
+  });
+  it('con solo un subentro futuro (nessuno già uscito) non compare nessuna quota non attribuita', () => {
+    const condomini = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 },
+      { id: 104, nome: 'Dora', edificioId: 1, dataUscita: '2027-09-01' }, { id: 105, nome: 'Elia', edificioId: 1, dataIngresso: '2027-09-01' }];
+    const app = mk(mensili(), { condomini });
+    assert.strictEqual(app.calcolaPianoRate(Y).totNonAttribuito, 0);
+    assert.ok(!app.renderPianoRateBox(Y, true).includes('Quota non attribuita'));
+  });
+  it('una sola grossa spesa a dicembre: tre rate uguali prima della spesa, non quasi tutto sulla prima', () => {
+    const condomini = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 }, { id: 104, nome: 'Dora', edificioId: 1 }];
+    for (const now of ['2026-12-20T10:00:00', '2027-01-02T10:00:00', '2027-05-10T10:00:00', '2027-08-01T10:00:00']) {
+      const piano = mk([spesa(1, '2027-12-01', 1200)], { condomini, now }).calcolaPianoRate(Y);
+      assert.deepStrictEqual(Array.from(piano.rate.map((r) => r.importoTotale)), [400, 400, 400], now);
+      assert.strictEqual(piano.ancoraInRottura, false, now);
+      assert.ok(piano.rate.every((r) => r.data <= '2027-11-16'), now + ' rata a meno di 15 giorni dalla spesa');
+      for (let i = 1; i < 3; i++) assert.ok((piano.rate[i].dataObj - piano.rate[i - 1].dataObj) / 86400000 >= 29.9, now + ' rate troppo vicine');
+    }
+  });
+  it('spesa troppo vicina per distribuire le rate: resta la prima rata rinforzata', () => {
+    const condomini = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 }, { id: 104, nome: 'Dora', edificioId: 1 }];
+    const piano = mk([spesa(1, '2027-12-01', 1200)], { condomini, now: '2027-11-10T10:00:00' }).calcolaPianoRate(Y);
+    assert.ok(piano.rate[0].importoTotale > 1100, String(piano.rate[0].importoTotale));
+    assert.ok(Math.abs(piano.rate.reduce((a, r) => a + r.importoTotale, 0) - 1200) <= 0.05);
   });
 });

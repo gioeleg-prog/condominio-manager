@@ -76,7 +76,7 @@ const GUIDA = {
       'L\'elenco di tutti i versamenti; quelli previsti hanno l\'etichetta "🔮 Prev.". Il totale in verde conta solo quelli arrivati.',
       'Ricerca per condomino e pulsanti degli anni: con più anni accesi gli importi si sommano.',
       ['admin', 'Il riquadro giallo "👁 Versamenti registrati o modificati dall\'editor a proprio nome" (e in Spese quello delle spese in cui l\'editor è condomino, anche con la quota azzerata o tolta): non blocca nulla, serve a controllare. Elenca, per 60 giorni, ciò che un utente con "Modifica" ha inserito o cambiato per ultimo su di sé. Se un amministratore ritocca la voce, il riquadro la toglie.'],
-      ['mod', 'Il "📅 Piano rate suggerito": rate proposte per coprire le spese dell\'anno senza andare in rosso. Compare quando è acceso un solo anno.'],
+      ['mod', 'Il "📅 Piano rate suggerito": rate proposte per coprire le spese dell\'anno senza andare in rosso; se c\'è una sola grossa spesa più avanti, le rate sono distribuite a distanza regolare prima di quella data. Compare quando è acceso un solo anno.'],
     ],
     fare: [
       ['mod', 'Registrare un pagamento arrivato', '"+ Registra versamento", scheda "💰 Effettivo": condomino, data e importo.'],

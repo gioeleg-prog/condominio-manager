@@ -565,6 +565,27 @@ function calcolaPianoRate(anno, nRate = 3) {
     rate.push({ n:i, data:prossima, importo:importoBase });
   }
 
+  // Una sola grossa spesa a fine anno: la 2a rata cade a ridosso del rischio e la 3a, per la
+  // distanza minima, finirebbe dopo la spesa; il ribilanciamento qui sotto caricherebbe allora
+  // quasi tutto sulla 1a. Se c'è tempo, si distribuiscono le rate a distanza regolare tra la
+  // prima data e l'ultimo giorno utile (stesso margine prima del rischio).
+  const testGreedy = simula(rate);
+  if (testGreedy.minBal < -0.005 && testGreedy.dataRottura && nRate > 1) {
+    const ultimaUtile = new Date(testGreedy.dataRottura);
+    ultimaUtile.setDate(ultimaUtile.getDate() - MARGINE_GIORNI);
+    const capMax = new Date(anno, 10, 30);
+    const fine = ultimaUtile > capMax ? capMax : ultimaUtile;
+    const passo = Math.floor(Math.round((fine - dataRata1) / 86400000) / (nRate - 1));
+    if (passo >= MIN_GIORNI_TRA_RATE) {
+      const regolari = rate.map((r, i) => {
+        const data = new Date(dataRata1);
+        data.setDate(data.getDate() + passo * i);
+        return { ...r, data };
+      });
+      if (simula(regolari).minBal > testGreedy.minBal) rate.splice(0, rate.length, ...regolari);
+    }
+  }
+
   // ── 8. Verifica finale + ribilanciamento: se anche con tutte le rate piazzate si rischia
   //       comunque di andare sotto zero (es. spesa enorme molto ravvicinata), rinforza la 1a
   //       rata e riduci le successive, così il totale complessivo resta invariato ──
@@ -596,6 +617,10 @@ function calcolaPianoRate(anno, nRate = 3) {
     rate.forEach((r, i) => { if (compRata[i].has(c.id)) { sommaPeriodo[c.id] += r.importo; nelPeriodo[c.id]++; } });
   });
   const conEsclusi = condominiAttivi.some(c => nelPeriodo[c.id] < rate.length);
+  // Quota che non è di nessun condomino attivo (di chi è già uscito, o senza intestatario): va
+  // segnalata (D1) anche quando un altro subentro dell'anno esclude qualcuno da una rata.
+  const quotaSenzaAttivi = totDaRaccogliere - condominiAttivi.reduce((a,c) => a + quotaCondomino[c.id], 0);
+  const fattoreRate = totDaRaccogliere > 0 ? rate.reduce((a,r)=>a+r.importo,0) / totDaRaccogliere : 0;
   const rateFinali = rate.map((r, i) => {
     const pct = totDaRaccogliere > 0 ? r.importo / totDaRaccogliere : 0;
     const perCondo = condominiAttivi.map(c => {
@@ -615,8 +640,10 @@ function calcolaPianoRate(anno, nRate = 3) {
     let nonAttribuito = 0;
     let importoTotale = r.importo;
     if (conEsclusi) {
-      // Con le esclusioni per periodo il totale della rata è la somma delle quote di chi c'è.
-      importoTotale = Math.round(sommaCondo * 100) / 100;
+      // Con le esclusioni per periodo il totale della rata è la somma delle quote di chi c'è,
+      // più l'eventuale quota non attribuita (come nel caso senza esclusioni).
+      if (Math.abs(quotaSenzaAttivi) > condominiAttivi.length * 0.01 + 0.0001) nonAttribuito = Math.round(quotaSenzaAttivi * pct * 100) / 100;
+      importoTotale = Math.round((sommaCondo + nonAttribuito) * 100) / 100;
     } else if (perCondo.length && Math.abs(scarto) <= perCondo.length * 0.01 + 0.0001) {
       if (Math.abs(scarto) >= 0.01) perCondo[perCondo.length-1].importo = Math.round((perCondo[perCondo.length-1].importo + scarto) * 100) / 100;
     } else {
@@ -629,7 +656,7 @@ function calcolaPianoRate(anno, nRate = 3) {
       data: ymdLocale(r.data),
       mese: meseNomi[r.data.getMonth()+1],
       importoTotale,
-      importoPerCondo: Math.round(importoTotale / (conEsclusi ? nPartecipanti : nAttivi) * 100) / 100,
+      importoPerCondo: Math.round((conEsclusi ? sommaCondo / nPartecipanti : importoTotale / nAttivi) * 100) / 100,
       perCondomino: perCondo,
       nonAttribuito,
     };
@@ -640,9 +667,8 @@ function calcolaPianoRate(anno, nRate = 3) {
     ? condominiAttivi.filter(c => nelPeriodo[c.id] === 0 && quotaCondomino[c.id] - quotaDelibera[c.id] >= 0.005)
         .map(c => ({ id:c.id, nome:c.nome, quota: Math.round((quotaCondomino[c.id] - quotaDelibera[c.id]) * 100) / 100 }))
     : [];
-  if (conEsclusi) rate.forEach((r, i) => { r.importo = rateFinali[i].importoTotale; }); // il grafico segue quanto si incassa davvero
+  if (conEsclusi) rate.forEach((r, i) => { r.importo = rateFinali[i].importoTotale - rateFinali[i].nonAttribuito; }); // il grafico segue quanto si incassa davvero
   const totNonAttribuito = Math.round(rateFinali.reduce((a,r)=>a+r.nonAttribuito,0)*100)/100;
-  const fattoreRate = totDaRaccogliere > 0 ? rate.reduce((a,r)=>a+r.importo,0) / totDaRaccogliere : 0;
   const nonAttribuitoDettaglio = totNonAttribuito > 0.01
     ? quotaNonAttivi.map(x => ({ id:x.id, nome:x.nome, importo: Math.round(x.quota * fattoreRate * 100) / 100 }))
     : [];
