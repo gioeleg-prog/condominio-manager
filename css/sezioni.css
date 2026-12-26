@@ -541,6 +541,14 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 .pv-azioni { display: flex; gap: .5rem; justify-content: flex-end; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
 .pv-azioni .btn { width: auto; }
 .pv-tabella select { max-width: 175px; }
+.pv-volte { font-size: 13px; color: var(--text2); margin-top: 6px; }
+.pv-volte:empty { display: none; }
+.pv-volte label { white-space: nowrap; }
+.pv-tabella .pv-volte input[type=number], .pv-tabella .pv-date input[type=number] { width: 86px; }
+.pv-date { font-size: 13px; margin-top: 4px; }
+.pv-date summary { cursor: pointer; color: var(--text2); padding: 4px 0; }
+.pv-date label { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: 2px 0; max-width: 220px; font-variant-numeric: tabular-nums; }
+.pv-date .btn { margin-top: 6px; white-space: normal; }
 .pv-azioni .hint { margin: 0 auto 0 0; }
 @media (max-width: 768px) {
   /* Su telefono ogni voce è un riquadro: niente tabella da scorrere di lato. */
@@ -550,6 +558,9 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
   .pv-tabella td, .pv-tabella td.pv-num { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 4px 0; border: 0; white-space: normal; }
   .pv-tabella td.pv-voce { display: block; min-width: 0; }
   .pv-tabella td[data-etichetta]::before { content: attr(data-etichetta); font-size: 13px; color: var(--text2); }
+  .pv-tabella td[data-etichetta="Quando"] { flex-wrap: wrap; }
+  .pv-volte, .pv-date { flex: 1 1 100%; margin-top: 0; }
+  .pv-date label { max-width: none; }
   .pv-numeri { grid-template-columns: 1fr 1fr; }
   .pv-azioni .btn { flex: 1 1 45%; }
 }
