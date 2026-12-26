@@ -40,10 +40,13 @@ function regPersona(id) {
   return c ? c.nome : 'persona non più in elenco';
 }
 
+// Firme che non sono persone: automatismi e migrazioni del servizio.
+const REG_SISTEMA = ['sistema', 'whoami-auto', 'backfill', 'migrazione-contatti', 'permessiUsciti'];
+
 // Autore. Mai un nome a caso: chi non è in elenco e non è il Super Admin resta indicato come sconosciuto.
 function regChi(uid) {
   if (!uid) return 'Autore non registrato';
-  if (uid === 'sistema' || uid === 'whoami-auto') return 'Sistema (automatico)';
+  if (REG_SISTEMA.includes(uid)) return 'Sistema (automatico)';
   if (SUPER_ADMIN_UID && uid === SUPER_ADMIN_UID) return 'Gestore del servizio';
   const c = state.condomini.find(x => x.uid === uid);
   if (c) return c.nome;

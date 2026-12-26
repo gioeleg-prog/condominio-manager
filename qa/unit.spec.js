@@ -4146,8 +4146,8 @@ describe('UNIT — registro modifiche dell\'amministratore', () => {
   it('autore: Super Admin, sistema e sconosciuti non prendono mai il nome di un altro', () => {
     const app = mk();
     app.__set('SUPER_ADMIN_UID', 'u-super');
-    assert.deepStrictEqual(['u-bruno', 'u-super', 'sistema', null, 'abcdefghi'].map((u) => app.regChi(u)),
-      ['Bruno <b>', 'Gestore del servizio', 'Sistema (automatico)', 'Autore non registrato', 'Utente non più in elenco (abcdef…)']);
+    assert.deepStrictEqual(['u-bruno', 'u-super', 'sistema', 'permessiUsciti', null, 'abcdefghi'].map((u) => app.regChi(u)),
+      ['Bruno <b>', 'Gestore del servizio', 'Sistema (automatico)', 'Sistema (automatico)', 'Autore non registrato', 'Utente non più in elenco (abcdef…)']);
   });
   it('i testi sono protetti: niente HTML dai dati', () => {
     const app = mk();
