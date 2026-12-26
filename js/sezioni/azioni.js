@@ -18,6 +18,7 @@ function bindPageActions() {
   ]);
   bindAzioniImpostazioni();
   bindAzioniFornitori();
+  bindAzioniRegistro();
   bindPulsantiEstratto(); // "📄 Estratto conto" in Bilancio, Condomini e Dashboard
   // Data-page quick links
   document.querySelectorAll('[data-page]').forEach(el => {

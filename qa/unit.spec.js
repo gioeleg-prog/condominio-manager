@@ -346,7 +346,7 @@ describe('UNIT — guida rapida delle pagine', () => {
   const guida = (page, ruolo) => { app.__set('state', { ...app.__get('state'), page, user: user(ruolo) }); return app.renderGuida(); };
 
   it('ogni pagina del menu ha la sua guida', () => {
-    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'confronto', 'ricerca', 'fornitori', 'vita', 'condomini', 'impostazioni']) {
+    for (const p of ['dashboard', 'spese', 'entrate', 'bilancio', 'confronto', 'ricerca', 'fornitori', 'vita', 'condomini', 'registro', 'impostazioni']) {
       assert.ok(GUIDA[p] && GUIDA[p].titolo && GUIDA[p].breve, 'manca la guida di ' + p);
     }
   });
@@ -4090,5 +4090,137 @@ describe('UNIT — piano rate con la cassa di partenza in rosso', () => {
     assert.strictEqual(p.debitoPartenza, 0);
     assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [400, 400, 400]);
     assert.ok(!mk({ spese: future }).renderPianoRateBox(Y, true).includes('rosso'));
+  });
+});
+
+// Pagina "Registro modifiche" dell'amministratore (js/sezioni/registro.js). Dati inventati.
+describe('UNIT — registro modifiche dell\'amministratore', () => {
+  const COND = [{ id: 101, nome: 'Anna', uid: 'u-anna', edificioId: 1, isAdmin: true }, { id: 102, nome: 'Bruno <b>', uid: 'u-bruno', edificioId: 1 }];
+  const mk = (user = { id: 101, uid: 'u-anna', nome: 'Anna', isAdmin: true, canEdit: true, edificioId: 1 }, extra = {}) => {
+    const app = loadApp({ now: '2027-01-12T10:00:00' });
+    app.__set('state', { ...app.__get('state'), page: 'registro', edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], user, condomini: COND, spese: [], fornitori: [], delibere: [],
+      entrate: [{ id: 7, condominoId: 102, edificioId: 1 }], ...extra });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    return app;
+  };
+  const ts = (n) => ({ toDate: () => new Date(2027, 0, 1, 0, n) });
+  const ev = (n, extra = {}) => ({ type: 'record.updated', buildingId: '1', collection: 'expenses', recordId: '1', titolo: 'Voce ' + n, actorUid: 'u-anna', changes: { titolo: { from: 'a', to: 'b' } }, at: ts(n), ...extra });
+  // Server finto: rispetta condominio, periodo, cursore e limite.
+  const server = (app, tutte, opz = {}) => {
+    const richieste = [];
+    app.window._fb = { db: {}, collection: () => ({}), where: (c, o, v) => ({ w: [c, o, v] }), orderBy: () => ({}), startAfter: (d) => ({ dopo: d }), limit: (n) => ({ n }),
+      query: (_c, ...v) => v,
+      getDocs: async (v) => {
+        richieste.push(v);
+        if (opz.errore) throw opz.errore;
+        if (opz.attesa) await opz.attesa;
+        let l = tutte.slice().sort((a, b) => b.at.toDate() - a.at.toDate());
+        for (const x of v.filter((y) => y.w)) {
+          const [c, o, val] = x.w;
+          l = l.filter((e) => c === 'buildingId' ? e.buildingId === val : o === '>=' ? e.at.toDate() >= val : e.at.toDate() < val);
+        }
+        const cur = v.find((y) => y.dopo);
+        if (cur) l = l.slice(l.indexOf(cur.dopo.e) + 1);
+        return { docs: l.slice(0, v.find((y) => y.n).n).map((e) => ({ e, data: () => e })) };
+      } };
+    return richieste;
+  };
+  const righe = (h) => (h.match(/<li>/g) || []).length;
+
+  it('frasi leggibili: spesa, quote persona per persona, versamento, nomina', () => {
+    const app = mk();
+    const e = ev(1, { titolo: 'Pulizia', changes: { preventivo: { from: '400', to: '450.5' }, data: { from: '2027-01-01', to: '2027-02-01' }, color: { from: 'x', to: 'y' },
+      split: { from: [{ id: 101, perc: 50 }, { id: 102, perc: 30 }], to: [{ id: 101, perc: 50 }, { id: 102, perc: 25.5 }] } } });
+    assert.strictEqual(app.regFrase(e), 'ha modificato la spesa «Pulizia»');
+    assert.deepStrictEqual(Array.from(app.regDettagli(e), (r) => `${r.campo}: ${r.da} → ${r.a}`), ['Preventivo: € 400,00 → € 450,50', 'Data: 01/01/2027 → 01/02/2027', 'Quota di Bruno <b>: 30% → 25,5%']);
+    const v = ev(2, { type: 'record.deleted', collection: 'payments', recordId: '99', titolo: 'Rata 1', changes: {}, riepilogo: { importo: '200', data: '2027-01-10', condominoId: 102 } });
+    assert.strictEqual(app.regFrase(v), 'ha cancellato il versamento «Rata 1» di Bruno <b>');
+    assert.deepStrictEqual(Array.from(app.regDettagli(v), (r) => r.campo + ' ' + r.testo), ['Data 10/01/2027', 'Importo € 200,00']);
+    assert.strictEqual(app.regFrase(ev(3, { collection: 'payments', recordId: '7', titolo: null })), 'ha modificato il versamento di Bruno <b>'); // voce vecchia, senza riepilogo
+    assert.ok(app.regFrase({ type: 'role.nominated', titolo: 'Bruno', role: 'adminEdificio', previousRole: 'member' }).includes('Bruno: amministratore del condominio (prima: in sola lettura)'));
+  });
+  it('voce vecchia con le quote tagliate: lo dice, senza inventare', () => {
+    const r = mk().regDettagli(ev(1, { changes: { split: { from: '[{"id":101,"pe…', to: [{ id: 101, perc: 10 }] } } }));
+    assert.ok(r.length === 1 && /non è stato conservato/.test(r[0].testo));
+  });
+  it('autore: Super Admin, sistema e sconosciuti non prendono mai il nome di un altro', () => {
+    const app = mk();
+    app.__set('SUPER_ADMIN_UID', 'u-super');
+    assert.deepStrictEqual(['u-bruno', 'u-super', 'sistema', 'permessiUsciti', null, 'abcdefghi'].map((u) => app.regChi(u)),
+      ['Bruno <b>', 'Gestore del servizio', 'Sistema (automatico)', 'Sistema (automatico)', 'Autore non registrato', 'Utente non più in elenco (abcdef…)']);
+  });
+  it('i testi sono protetti: niente HTML dai dati', () => {
+    const app = mk();
+    const h = app.registroDettagliHtml(ev(1, { changes: { '<img src=x>': { from: '<script>', to: '"><img onerror=1>' } } }));
+    assert.ok(!/<img|<script/.test(h) && h.includes('&lt;script&gt;'));
+  });
+  it('chi non è amministratore non vede né la pagina né la voce di menu, e non parte nessuna richiesta', async () => {
+    for (const user of [{ id: 102, uid: 'u-bruno', canEdit: true, edificioId: 1 }, { id: 102, uid: 'u-bruno', edificioId: 1 }]) {
+      const app = mk(user);
+      const r = server(app, [ev(1)]);
+      assert.ok(app.renderPage().includes('Accesso non consentito'));
+      assert.ok(!app.renderApp().includes('data-page="registro"'));
+      app.bindAzioniRegistro(); await app.regCarica();
+      assert.strictEqual(r.length, 0);
+    }
+    assert.ok(mk().renderApp().includes('data-page="registro"'));
+  });
+  it('chiede solo il condominio attivo, mostra 50 voci e poi le altre senza doppioni', async () => {
+    const app = mk();
+    const r = server(app, [...Array.from({ length: 230 }, (_, i) => ev(i)), ev(500, { buildingId: '2', titolo: 'ALTRUI' })]);
+    app.renderRegistro();
+    await app.regCarica();
+    assert.deepStrictEqual(Array.from(r[0][0].w), ['buildingId', '==', '1']);
+    let h = app.renderRegistro();
+    assert.ok(righe(h) === 50 && h.includes('Voce 229') && !h.includes('ALTRUI') && h.includes('Mostra altre'));
+    const el = { 'reg-altre': {} };
+    app.document.getElementById = (id) => el[id] || null;
+    app.bindAzioniRegistro();
+    for (let i = 0; i < 4; i++) { el['reg-altre'].onclick(); await new Promise((ok) => setTimeout(ok, 5)); }
+    h = app.renderRegistro();
+    assert.strictEqual(righe(h), 230);
+    assert.strictEqual(new Set(h.match(/Voce \d+/g)).size, 230);
+    assert.ok(!h.includes('id="reg-altre"'));
+  });
+  it('filtro raro: al massimo 1000 voci per tocco, poi "Cerca più indietro" prosegue', async () => {
+    const app = mk();
+    const r = server(app, [ev(0, { collection: 'minutes', titolo: 'Verbale raro' }), ...Array.from({ length: 1300 }, (_, i) => ev(i + 1))]);
+    app.renderRegistro();
+    app.__get('_reg').tipo = 'minutes';
+    await app.regCarica();
+    assert.strictEqual(r.length, 5);
+    assert.ok(app.renderRegistro().includes('Cerca più indietro'));
+    await app.regCarica();
+    const h = app.renderRegistro();
+    assert.ok(righe(h) === 1 && h.includes('Verbale raro') && !h.includes('id="reg-altre"'));
+  });
+  it('periodo: il giorno "Al" è compreso', async () => {
+    const app = mk();
+    server(app, [ev(1), ev(60 * 24 + 5), ev(60 * 48 + 5)]); // 1, 2 e 3 gennaio
+    app.renderRegistro();
+    Object.assign(app.__get('_reg'), { dal: '2027-01-02', al: '2027-01-02' });
+    await app.regCarica();
+    assert.deepStrictEqual(Array.from(app.__get('_reg').voci, (e) => e.titolo), ['Voce ' + (60 * 24 + 5)]);
+  });
+  it('cambio di condominio o di persona: si riparte da zero e una risposta in ritardo non entra', async () => {
+    const app = mk();
+    let via; const attesa = new Promise((ok) => { via = ok; });
+    server(app, [ev(1)], { attesa });
+    app.renderRegistro();
+    const p = app.regCarica();
+    app.setState({ edificioAttivo: 2 });
+    app.renderRegistro();
+    via(); await p;
+    assert.strictEqual(app.__get('_reg').voci.length, 0);
+  });
+  it('errore: messaggio, "Riprova" e nessun ciclo di richieste', async () => {
+    const app = mk();
+    const r = server(app, [], { errore: Object.assign(new Error('x'), { code: 'permission-denied' }) });
+    app.renderRegistro();
+    await app.regCarica();
+    app.bindAzioniRegistro(); app.bindAzioniRegistro();
+    assert.strictEqual(r.length, 1);
+    const h = app.renderRegistro();
+    assert.ok(h.includes('esci e rientra') && h.includes('Riprova') && !h.includes('Nessuna modifica registrata'));
   });
 });

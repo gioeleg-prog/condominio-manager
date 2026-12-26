@@ -112,6 +112,7 @@ function renderApp() {
     {id:'fornitori', label:'Fornitori', icon:svgFornitori()},
     {id:'vita', label:'Vita condominiale', icon:svgVita()},
     ...(canUserAdmin(user) ? [{id:'condomini', label:'Condomini', icon:svgCondomini()}] : []),
+    ...(canUserAdmin(user) ? [{id:'registro', label:'Registro modifiche', icon:svgRegistro()}] : []),
     ...(isAdmin ? [{id:'impostazioni', label:'Impostazioni', icon:svgSettings()}] : []),
   ];
   return `
@@ -219,6 +220,7 @@ function renderApp() {
           <div class="mpm-sep"></div>
           ${haMioProfilo(user) ? '<button class="mpm-item" id="mpm-profilo">👤 Il mio profilo</button>' : ''}
           <button class="mpm-item" id="mpm-change-pw">🔑 Cambia password</button>
+          ${canUserAdmin(user) ? '<button class="mpm-item" data-page="registro">🕘 Registro modifiche</button>' : ''}
           ${canUserSeeImpostazioni(user) ? '<button class="mpm-item" id="mpm-impostazioni">⚙️ Impostazioni</button>' : ''}
           <div class="mpm-sep"></div>
           <button class="mpm-item danger" id="mpm-logout">↩️ Esci</button>
@@ -357,6 +359,7 @@ function renderPage() {
     case 'fornitori': return renderFornitori();
     case 'vita': return renderVita();
     case 'condomini': return renderCondomini();
+    case 'registro': return canUserAdmin(state.user) ? renderRegistro() : '<div class="empty"><p>Accesso non consentito.</p></div>';
     case 'impostazioni': return canUserSeeImpostazioni(state.user) ? renderImpostazioni() : '<div class="empty"><p>Accesso non consentito.</p></div>';
     default: return renderDashboard();
   }
