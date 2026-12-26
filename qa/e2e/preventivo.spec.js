@@ -17,9 +17,12 @@ test('Prepara preventivo: bozza salvata, PDF, conferma e spese visibili solo dop
   await expect(page.locator('body')).toContainText('Completa titolo e importo');
   const riga = page.locator('[data-prev-riga]').filter({ has: page.locator('[data-pv="titolo"]') }).last();
   await riga.locator('[data-pv="titolo"]').fill(titolo);
+  const straordinarie = () => page.evaluate(() => componiPreventivo(_prev.anno, _prev.b).totStr);
+  const prima = await straordinarie();
   await riga.locator('[data-pv="importo"]').fill('1200');
   await expect(riga.locator('[data-pv="importo"]')).toBeFocused();
-  await expect(page.locator('#pv-riepilogo')).toContainText('1.200,00');
+  expect(await straordinarie()).toBe(prima + 1200);
+  await expect(page.locator('#pv-riepilogo')).toContainText('Straordinarie' + await page.evaluate((n) => fmt(n), prima + 1200));
   expect(await axe(page)).toEqual([]);
   const [pdf] = await Promise.all([page.waitForEvent('download'), page.locator('#pv-pdf').click()]);
   expect(pdf.suggestedFilename()).toContain('Bozza-preventivo_' + anno);
@@ -39,7 +42,7 @@ test('Prepara preventivo: bozza salvata, PDF, conferma e spese visibili solo dop
   await expect(altro.locator('#btn-prepara-preventivo')).toHaveCount(0);
 
   await page.locator('#pv-conferma').click();
-  await page.getByRole('button', { name: 'Crea le spese' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Crea le spese', exact: true }).click();
   await expect(page.locator('.alert-success')).toContainText('Confermato il');
   await expect.poll(() => page.evaluate(() => salvataggiInCorso())).toBe(0);
   await altro.reload();
