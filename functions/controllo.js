@@ -79,8 +79,8 @@ async function controllaFile(ora) {
   return righe.length ? { titolo: 'Copia dei file da controllare', righe } : null;
 }
 
-// Controllo del lunedì (tecnologia.js). Finché non è mai partito non si segnala nulla: succede solo nei
-// giorni fra la pubblicazione e il primo lunedì, e l'email che manca si nota da sé.
+// Controllo della domenica (tecnologia.js). Finché non è mai partito non si segnala nulla: succede solo nei
+// giorni fra la pubblicazione e la prima domenica, e l'email che manca si nota da sé.
 async function controllaTecnologia(ora) {
   const s = await db().doc('appSettings/controlloTecnologia').get();
   if (!s.exists) return null;

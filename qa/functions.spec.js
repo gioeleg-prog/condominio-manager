@@ -1690,7 +1690,7 @@ describe('INTEGRAZIONE — il mio profilo (il condomino corregge i propri dati)'
   });
 });
 
-// Resoconto del lunedì (functions/tecnologia.js): email simulata e fonti finte.
+// Resoconto della domenica (functions/tecnologia.js): email simulata e fonti finte.
 describe('INTEGRAZIONE — controllo settimanale della tecnologia', function () {
   this.timeout(40000);
   let t, c;

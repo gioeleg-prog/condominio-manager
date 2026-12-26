@@ -1,13 +1,13 @@
 // Controllo settimanale di librerie, patch di sicurezza e versioni, con resoconto per email al Super Admin.
 //
-// Ogni lunedì alle 8:30 (ora italiana) confronta ciò che è pubblicato con le fonti pubbliche:
+// Ogni domenica alle 16:00 (ora italiana) confronta ciò che è pubblicato con le fonti pubbliche:
 //   - osv.dev: vulnerabilità note delle librerie (funzioni e pagina pubblicate);
 //   - registry.npmjs.org: ultima versione delle librerie usate direttamente;
 //   - endoflife.date: fine del supporto di Node, su cui girano le funzioni;
 //   - il sito pubblicato: versioni delle librerie della pagina.
 // Non legge il repository, che può diventare privato: gli strumenti di prova li segue già Dependabot su GitHub.
 // Alle fonti si chiede solo di nomi e versioni di librerie pubbliche: nessun dato del condominio.
-// Non aggiorna e non pubblica nulla. L'email parte SEMPRE, anche se è tutto a posto: così un lunedì senza
+// Non aggiorna e non pubblica nulla. L'email parte SEMPRE, anche se è tutto a posto: così una domenica senza
 // email vuol dire che il controllo non è partito. Una fonte che non risponde finisce fra le cose "non
 // verificate", mai fra quelle a posto. I dettagli stanno solo nell'email: il repository è pubblico, e in
 // appSettings/controlloTecnologia e nei log vanno solo i numeri.
@@ -147,7 +147,7 @@ async function esamina({ prendi = scarica, ora = Date.now(), node = process.vers
 }
 
 // ─── Email ─────────────────────────────────────────────────────────
-const PIEDE = 'Controllo automatico del lunedì di Condominio Manager per il Super Admin. Non aggiorna nulla da solo: per procedere apri una sessione con Claude e inoltra questo resoconto.';
+const PIEDE = 'Controllo automatico della domenica di Condominio Manager per il Super Admin. Non aggiorna nulla da solo: per procedere apri una sessione con Claude e inoltra questo resoconto.';
 
 function componi(e) {
   const quanti = e.daFare.length;
@@ -194,7 +194,7 @@ async function eseguiControlloTecnologia({ ora = Date.now(), ...opz } = {}) {
   return { ...numeri, email, errore };
 }
 
-exports.controlloTecnologia = onSchedule({ schedule: '30 8 * * 1', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 300, maxInstances: 1, secrets: [GMAIL_APP_PASSWORD] }, async () => {
+exports.controlloTecnologia = onSchedule({ schedule: '0 16 * * 0', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 300, maxInstances: 1, secrets: [GMAIL_APP_PASSWORD] }, async () => {
   const r = await eseguiControlloTecnologia();
   if (r.email === 'errore') throw new Error(`Resoconto del controllo tecnologia non inviato: ${r.errore}`);
 });
