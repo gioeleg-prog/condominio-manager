@@ -16,11 +16,11 @@ let _reg = regVuoto('');
 function regChiave() { return (state.user?.uid || '') + '|' + state.edificioAttivo; }
 
 const REG_COSA = { expenses: 'la spesa', payments: 'il versamento', suppliers: 'il fornitore', members: 'il condomino', contatti: 'i contatti di',
-  notices: "l'avviso", minutes: 'il verbale', works: 'il lavoro', resolutions: 'la delibera', impostazioni: 'le impostazioni' };
+  notices: "l'avviso", minutes: 'il verbale', works: 'il lavoro', resolutions: 'la delibera', deadlines: 'la scadenza', impostazioni: 'le impostazioni' };
 const REG_AZIONE = { 'record.created': 'ha aggiunto', 'record.updated': 'ha modificato', 'record.deleted': 'ha cancellato',
   'record.restored': 'ha ripristinato', 'record.purged': 'ha eliminato definitivamente' };
 const REG_TIPI = [['expenses', 'Spese'], ['payments', 'Versamenti'], ['suppliers', 'Fornitori'], ['members', 'Condomini e contatti'],
-  ['ruoli', 'Ruoli e permessi'], ['notices', 'Avvisi'], ['minutes', 'Verbali'], ['works', 'Lavori'], ['resolutions', 'Delibere'], ['impostazioni', 'Impostazioni']];
+  ['ruoli', 'Ruoli e permessi'], ['notices', 'Avvisi'], ['minutes', 'Verbali'], ['works', 'Lavori'], ['resolutions', 'Delibere'], ['deadlines', 'Scadenze'], ['impostazioni', 'Impostazioni']];
 const REG_IMPOSTAZIONI = { email: 'Email ai condomini', whatsapp: 'WhatsApp', millesimi: 'Tabelle millesimali', affitti: 'Appartamenti in affitto' };
 
 const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSintetica: 'Descrizione', categoria: 'Categoria', tipoSpesa: 'Tipo di spesa', tipo: 'Tipo',
@@ -30,7 +30,8 @@ const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSin
   dataIngresso: 'Data di ingresso', dataUscita: 'Data di uscita', isAdmin: 'Amministratore', canEdit: 'Può modificare', disabled: 'Disabilitato', notificaEmail: 'Email per gli avvisi',
   testo: 'Testo', priorita: 'Priorità', scadenza: 'Scadenza', argomenti: 'Argomenti', decisioni: 'Decisioni', stato: 'Stato', percentuale: 'Avanzamento (%)',
   responsabile: 'Responsabile', note: 'Note', dataApprovazione: 'Data di approvazione', budgetPrevisto: 'Budget previsto', budgetEffettivo: 'Budget effettivo',
-  indirizzo: 'Indirizzo', riferimento: 'Referente', riferimentoTel: 'Telefono del referente' };
+  indirizzo: 'Indirizzo', riferimento: 'Referente', riferimentoTel: 'Telefono del referente',
+  ripetiMesi: 'Si ripete ogni (mesi)', promemoria: 'Avvisa per email', chiusa: 'Conclusa', storicoAggiornamenti: 'Ultima nota' };
 const REG_EURO = ['preventivo', 'consuntivo', 'importo', 'budgetPrevisto', 'budgetEffettivo'];
 // Campi tecnici, senza significato per chi legge.
 const REG_NASCOSTI = ['id', 'edificioId', 'color', 'emailLower', 'uid', 'superAdmin', 'ricGruppoId', 'pianoRataN'];
@@ -91,6 +92,7 @@ function regValore(campo, v) {
   if (campo === 'delibereRifId') return (state.delibere.find(d => String(d.id) === String(v)) || {}).descrizioneSintetica || 'delibera non più in elenco';
   if (campo === 'categoria') return (getCategorie().find(c => c.id === v) || {}).label || regTesto(v);
   if (campo === 'allegati' && Array.isArray(v)) return v.length ? v.map(a => (a && a.nome) || 'file').join(', ') : 'nessuno';
+  if (campo === 'storicoAggiornamenti' && Array.isArray(v)) return v.length ? regTesto(v[v.length - 1]?.nota) : '(vuoto)';
   if (Array.isArray(v) && v.every(x => typeof x !== 'object')) return v.length ? regTesto(v.join('; ')) : '(vuoto)';
   return regTesto(v);
 }

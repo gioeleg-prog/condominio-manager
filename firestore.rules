@@ -441,12 +441,12 @@ service cloud.firestore {
       // Dati finanziari: anche 'editor' nel proprio edificio.
       match /{coll}/{docId} {
         allow read: if inBuilding(buildingId)
-          && coll in ['expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions'];
+          && coll in ['expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions', 'deadlines'];
         allow create, update: if validRecord(buildingId, docId) && (
              (coll in ['expenses', 'payments', 'suppliers'] && canEdit(buildingId))
-          || (coll in ['notices', 'minutes', 'works', 'resolutions'] && canAdmin(buildingId)));
+          || (coll in ['notices', 'minutes', 'works', 'resolutions', 'deadlines'] && canAdmin(buildingId)));
         allow delete: if isSuperAdmin()
-          && coll in ['expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions'];
+          && coll in ['expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions', 'deadlines'];
       }
     }
 

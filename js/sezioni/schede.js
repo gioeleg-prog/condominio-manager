@@ -22,6 +22,7 @@ function bindModal() {
   bindSchedaSpese();
   bindSchedaFornitori();
   bindSchedaVita();
+  bindSchedaScadenze();
   bindSchedaCondomini();
   bindSchedaRendiconto();
   bindSchedaEstratto();

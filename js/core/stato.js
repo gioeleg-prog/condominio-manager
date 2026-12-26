@@ -103,6 +103,7 @@ let state = {
   verbali: load('cm_verbali', []),
   lavori: load('cm_lavori', []),
   delibere: load('cm_delibere', []),
+  scadenze: load('cm_scadenze', []),
   loginStats: load('cm_login_stats', {}), // { condominoId: { nome, ultimoLogin, totale, mensile:{'AAAA-MM':n} } }
   modal: null,
   filterCat: 'all',

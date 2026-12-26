@@ -1041,6 +1041,24 @@ describe('INTEGRAZIONE — email ai condomini', function () {
     assert.strictEqual(v.length, 1);
     assert.deepStrictEqual(emails(v[0]), ['member1@qa.test']);
   });
+
+  it('scadenze: un solo messaggio al giorno, solo agli amministratori del condominio, solo nei giorni previsti', async () => {
+    process.env.FUNCTIONS_EMULATOR = 'true'; // nessuna email reale
+    const { _test } = require('module').createRequire(require('path').join(__dirname, '..', 'functions', 'package.json'))('./notifiche');
+    const g = _test.dataTraGiorni;
+    const s = (id, data, extra = {}) => admin.doc(`buildings/1/deadlines/${id}`).set({ id, titolo: 'Voce ' + id, data, promemoria: true, chiusa: false, edificioId: 1, _deleted: false, ...extra });
+    // Nessuna di queste va ricordata oggi.
+    await Promise.all([s(8001, g(29)), s(8002, g(0)), s(8003, g(-2)), s(8004, g(7), { chiusa: true }), s(8005, g(7), { promemoria: false }), s(8006, g(7), { _deleted: true }), s(8007, 'domani')]);
+    assert.strictEqual(await _test.inviaPromemoriaScadenze(), 0);
+    assert.strictEqual((await invii()).filter((x) => x.tipo === 'scadenze').length, 0);
+    await Promise.all([s(8010, g(30)), s(8011, g(7)), s(8012, g(-1)), s(8013, g(-8))]);
+    assert.strictEqual(await _test.inviaPromemoriaScadenze(), 1);
+    assert.strictEqual(await _test.inviaPromemoriaScadenze(), 0, 'seconda esecuzione: già inviato');
+    const v = (await invii()).filter((x) => x.tipo === 'scadenze');
+    assert.strictEqual(v.length, 1);
+    assert.deepStrictEqual(emails(v[0]), ['admin1@qa.test']);
+    assert.match(v[0].oggetto, /^4 scadenze/);
+  });
 });
 
 // Avvisi automatici al Super Admin (functions/controllo.js), sugli emulatori: email solo simulate.

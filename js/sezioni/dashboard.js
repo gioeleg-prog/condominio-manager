@@ -171,9 +171,10 @@ function renderDashboard() {
   const decisioniInAttesa = getDelibereVisibili()
     .filter(d => d.stato !== 'completata')
     .sort((a,b) => new Date(b.dataApprovazione)-new Date(a.dataApprovazione));
+  const prossimeScadenze = scadenzeAperte();
   const dashVitaAltri = (tot, tab) => tot > DASH_VITA_MAX ? `
           <a onclick="setState({page:'vita',vitaTab:'${tab}',sidebarOpen:false})" style="display:block;margin-top:.6rem;padding:.45rem .75rem;border-radius:var(--radius-sm);background:var(--accent-light);color:var(--accent);font-size:12.5px;font-weight:600;text-align:center;cursor:pointer;text-decoration:none">
-            +${tot - DASH_VITA_MAX} ${tot - DASH_VITA_MAX === 1 ? 'altro' : 'altri'} — apri il dettaglio per vedere tutto →
+            +${tot - DASH_VITA_MAX} ${tot - DASH_VITA_MAX === 1 ? (tab === 'lavori' ? 'altro' : 'altra') : (tab === 'lavori' ? 'altri' : 'altre')} — apri il dettaglio per vedere tutto →
           </a>` : '';
   const dashVitaCount = (tot) => tot ? ` <span class="badge badge-blue" style="padding:1px 7px;font-size:11px;vertical-align:middle">${tot}</span>` : '';
 
@@ -275,6 +276,21 @@ function renderDashboard() {
             <div style="font-size:11px;color:var(--text2);margin-top:2px">${DELIBERE_STATO_LABEL[d.stato]||esc(d.stato)}${d.responsabile ? ' · '+esc(d.responsabile) : ''}</div>
           </div>`).join('')}
           ${dashVitaAltri(decisioniInAttesa.length, 'delibere')}
+        </div>
+      </div>
+      <div class="card" style="flex:1;min-width:260px;margin-bottom:0" id="dash-scadenze">
+        <div class="card-header">
+          <h3>📅 Prossime scadenze${dashVitaCount(prossimeScadenze.length)}</h3>
+          <a onclick="setState({page:'vita',vitaTab:'scadenze',sidebarOpen:false})" style="font-size:12px;color:var(--accent);cursor:pointer;text-decoration:none">Vedi tutti →</a>
+        </div>
+        <div style="padding:.25rem 1.25rem .75rem">
+          ${prossimeScadenze.length === 0 ? `<div style="font-size:13px;color:var(--text2);padding:.5rem 0">Nessuna scadenza in programma</div>` :
+          prossimeScadenze.slice(0, DASH_VITA_MAX).map(s => `
+          <div style="padding:.5rem 0;border-bottom:1px solid var(--border)">
+            <div style="font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.titolo)}</div>
+            <div style="font-size:11px;color:var(--text2);margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${badgeScadenza(s)} ${esc(dataItaliana(s.data))}</div>
+          </div>`).join('')}
+          ${dashVitaAltri(prossimeScadenze.length, 'scadenze')}
         </div>
       </div>
     </div>

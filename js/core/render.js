@@ -384,6 +384,8 @@ function renderModal() {
   if (m.type === 'verbale') return renderModalVerbale(m.data);
   if (m.type === 'lavoro') return renderModalLavoro(m.data);
   if (m.type === 'delibera') return renderModalDelibera(m.data);
+  if (m.type === 'scadenza') return renderModalScadenza(m.data);
+  if (m.type === 'scadenza-fatta') return renderModalScadenzaFatta(m.data);
   if (m.type === 'storico-fornitore') return renderModalStoricoFornitore(m.data);
   if (m.type === 'change-pw') return renderModalChangePw();
   if (m.type === 'profilo') return renderModalProfilo(m.data);

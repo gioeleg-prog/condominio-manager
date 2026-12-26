@@ -16,7 +16,7 @@ const GUIDA = {
       'Subito sotto, i numeri del condominio: entrate, uscite, saldo di cassa, quota pro-capite, spese ordinarie e straordinarie, copertura dei prossimi mesi.',
       'Il grafico mese per mese: per ogni mese una colonna blu per le entrate e una arancio per le uscite; la parte piena è reale, quella più tenue è prevista.',
       'Ultimi versamenti, spese confermate e spese previste.',
-      'Avvisi, lavori e delibere più recenti, con il collegamento "Vedi tutti".',
+      'Lavori in corso, decisioni in attesa e prossime scadenze, con il collegamento "Vedi tutti".',
     ],
     fare: [
       ['Vedere un altro anno', 'Usa il menu dell\'anno in alto a destra.'],
@@ -147,7 +147,7 @@ const GUIDA = {
   },
   ricerca: {
     titolo: 'Ricerca',
-    breve: 'Trova in un colpo spese, versamenti, fornitori, avvisi, verbali, lavori e delibere che contengono le parole cercate.',
+    breve: 'Trova in un colpo spese, versamenti, fornitori, avvisi, verbali, lavori, delibere e scadenze che contengono le parole cercate.',
     trovi: [
       'I risultati raggruppati per sezione, con il numero di voci trovate e le parole evidenziate.',
       ['admin', 'Anche i condomini (nome, appartamento, email): solo per chi amministra.'],
@@ -183,12 +183,13 @@ const GUIDA = {
   },
   vita: {
     titolo: 'Vita condominiale',
-    breve: 'Comunicazioni e decisioni del condominio, raccolte in quattro schede.',
+    breve: 'Comunicazioni e decisioni del condominio, raccolte in cinque schede.',
     trovi: [
       '<b>📌 Bacheca</b>: avvisi per tutti; quelli ⚠️ prioritari sono in evidenza.',
       '<b>📋 Verbali</b>: le assemblee, con argomenti, decisioni e PDF del verbale.',
       '<b>🛠️ Lavori</b>: interventi in corso con stato, percentuale di avanzamento e aggiornamenti.',
       '<b>📜 Delibere</b>: le decisioni approvate, collegate al verbale di origine.',
+      '<b>📅 Scadenze</b>: polizze, manutenzioni, contratti e verifiche, dalla più vicina; quelle passate sono in rosso, le concluse in fondo.',
     ],
     fare: [
       ['admin', 'Pubblicare', 'Nella scheda giusta usa "+ Nuovo avviso / verbale / lavoro / delibera".'],
@@ -196,10 +197,14 @@ const GUIDA = {
       ['admin', 'Collegare le cose', 'Un lavoro può citare la delibera che lo ha deciso, una delibera il suo verbale.'],
       ['admin', 'Avvisare per email', 'Pubblicando un avviso o un verbale, spunta "Avvisa i condomini per email" solo per le comunicazioni importanti: compare l\'elenco dei condomini, tutti spuntati; togli chi non serve (o "Nessuno" e scegli). L\'email parte in copia nascosta. Per rispedire dopo una modifica usa "Invia di nuovo per email".'],
       ['admin', 'Avvisare su WhatsApp', '"💬" sull\'avviso o sul verbale: scegli chi avvisare con "💬 Apri" (WhatsApp si apre con il messaggio già scritto, lo mandi tu con Invia) oppure "📋 Copia per il gruppo" e incollalo nel gruppo del condominio.'],
+      ['admin', 'Aggiungere una scadenza', 'Scheda "📅 Scadenze", "+ Nuova scadenza": titolo, data, ogni quanto si ripete, fornitore, note e allegati. La vede tutto il condominio, allegati compresi.'],
+      ['admin', 'Chiudere una scadenza', '"✓ Fatta": indica quando è stata fatta. Se si ripete, l\'app propone la data successiva (puoi correggerla); altrimenti passa fra le concluse, da cui "↩ Riapri" la riporta in programma.'],
       ['noadmin', 'Proporre un avviso', 'Puoi leggere tutto; per pubblicare rivolgiti all\'amministratore.'],
     ],
     sapere: [
       'Un avviso con scadenza serve per comunicazioni a tempo (es. lavori in cortile fino al…).',
+      ['admin', 'Con "Avvisa gli amministratori per email" chi amministra il condominio riceve un promemoria alle 8 di mattina, 30 e 7 giorni prima, poi una volta alla settimana finché la scadenza resta aperta. Ai condomini non arriva nulla. Lo storico è in Impostazioni.'],
+      'Una scadenza non crea spese: quando paghi, registra la spesa come sempre.',
       'Le email arrivano da notifichecondominio@gmail.com: se non le trovi, guarda nella posta indesiderata e segna l\'indirizzo come attendibile.',
       ['admin', 'Se un invio dice che ha richiesto troppo tempo, una parte delle email può essere già partita: il pulsante resta spento. Guarda lo storico degli invii in Impostazioni prima di riprovare, per non mandarle due volte.'],
       ['admin', 'Per evitare abusi e il blocco della casella, ogni condominio può mandare al massimo 5 invii all\'ora e 50 destinatari in 24 ore (contano avvisi, verbali, rendiconti, estratti conto e promemoria). Se il limite è raggiunto l\'app te lo dice prima di pubblicare, con il tempo di attesa: puoi pubblicare senza email e usare "Invia di nuovo per email" più tardi.'],
@@ -248,7 +253,7 @@ const GUIDA = {
     breve: 'Chi ha aggiunto, modificato o cancellato cosa nel tuo condominio, dalla più recente.',
     trovi: [
       'Per ogni voce: data e ora, chi l\'ha fatta, che cosa ha toccato e i valori prima → dopo. Se cambia la ripartizione di una spesa vedi la quota di ogni persona.',
-      'Spese, versamenti, fornitori, condomini e contatti, avvisi, verbali, lavori, delibere, nomine e permessi, impostazioni del condominio.',
+      'Spese, versamenti, fornitori, condomini e contatti, avvisi, verbali, lavori, delibere, scadenze, nomine e permessi, impostazioni del condominio.',
     ],
     fare: [
       ['Cercare una modifica', 'Usa "Che cosa", "Chi" e le date "Dal" e "Al"; "✕ Reset" li azzera.'],

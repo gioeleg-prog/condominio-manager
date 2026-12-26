@@ -74,6 +74,11 @@ async function avvelenaIdentificativi(db) {
     // (il condomino copiato non porta con sé l'account: whoami lo troverebbe due volte)
     if (d) await b1.collection(coll).doc(bad).set({ ...d.data(), id: bad, _deleted: false, ...(coll === 'members' ? { uid: null } : {}) });
   }
+  // Scadenze: non esistono nei vecchi dati, si scrivono direttamente (una valida nei tipi, una no).
+  const sc = { titolo: 'Polizza' + PAYLOAD, tipo: PAYLOAD, note: 'n' + PAYLOAD, ripetiMesi: PAYLOAD, fornitoreId: bad, edificioId: 1, _deleted: false,
+    storicoAggiornamenti: [{ data: PAYLOAD, autore: PAYLOAD, nota: PAYLOAD }, { data: '2026-01-01', autore: PAYLOAD, nota: PAYLOAD }] };
+  await b1.collection('deadlines').doc('950').set({ ...sc, id: 950, data: '2027-01-01' });
+  await b1.collection('deadlines').doc(bad).set({ ...sc, id: bad, data: PAYLOAD, chiusa: true });
   // Riferimenti avvelenati su record con id valido.
   const rif = { expenses: ['fornitoreId', 'ricGruppoId', 'tabellaMillesimi'], payments: ['condominoId'],
     works: ['delibereRifId'], resolutions: ['verbaleRifId'] };

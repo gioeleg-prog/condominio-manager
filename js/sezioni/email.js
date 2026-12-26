@@ -316,7 +316,7 @@ function renderSezioneEmail() {
     </div>`;
 }
 
-const ETICHETTE_INVIO = { avviso: 'Avviso', verbale: 'Verbale', rendiconto: 'Rendiconto', estratti: 'Estratti conto', promemoria: 'Promemoria', 'promemoria-auto': 'Promemoria automatico' };
+const ETICHETTE_INVIO = { avviso: 'Avviso', verbale: 'Verbale', rendiconto: 'Rendiconto', estratti: 'Estratti conto', promemoria: 'Promemoria', 'promemoria-auto': 'Promemoria automatico', scadenze: 'Scadenze (amministratori)' };
 const STATI_INVIO = { inviata: 'inviata', simulata: 'prova (non spedita)', 'in invio': 'in invio', errore: 'non riuscita', 'in parte': 'in parte', 'nessun destinatario': 'nessun destinatario', bloccata: 'bloccata dal limite' };
 
 function disegnaStoricoEmail() {

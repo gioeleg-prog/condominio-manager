@@ -1804,7 +1804,7 @@ describe('UNIT — salvataggi: coda dopo un rifiuto, subentro e reset a conferma
     for (const [rifiutata, atteso] of [[null, /^✅ Dati di/], ['cm_entrate', /NON completo: entrate/]]) {
       const app = loadApp();
       app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'Casa' }], user: { id: 900, superAdmin: true },
-        spese: [{ id: 1, edificioId: 1 }], entrate: [{ id: 2, edificioId: 1 }], fornitori: [], bacheca: [], verbali: [], lavori: [], delibere: [] });
+        spese: [{ id: 1, edificioId: 1 }], entrate: [{ id: 2, edificioId: 1 }], fornitori: [], bacheca: [], verbali: [], lavori: [], delibere: [], scadenze: [{ id: 3, edificioId: 1 }] });
       app.save = (k) => Promise.resolve(k !== rifiutata);
       app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
       app.chiedi = async () => true;
@@ -3280,7 +3280,7 @@ describe('UNIT — PERF: accesso più rapido senza cambiare cosa vede ciascun ru
       await new Promise((r) => setTimeout(r, 0));
       // Il documento dell'edificio è ancora in attesa, ma le collezioni sono già state richieste.
       assert.ok(fb.log.includes('getDoc buildings/1'));
-      for (const coll of ['members', 'expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions']) {
+      for (const coll of ['members', 'expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions', 'deadlines']) {
         assert.ok(fb.log.includes('getDocs buildings/1/' + coll), 'collezione non richiesta in anticipo: ' + coll);
       }
       assert.ok(!fb.log.some((r) => /contatti/.test(r)), 'un condomino semplice non chiede i contatti');
@@ -4222,5 +4222,92 @@ describe('UNIT — registro modifiche dell\'amministratore', () => {
     assert.strictEqual(r.length, 1);
     const h = app.renderRegistro();
     assert.ok(h.includes('esci e rientra') && h.includes('Riprova') && !h.includes('Nessuna modifica registrata'));
+  });
+});
+
+describe('UNIT — scadenze del condominio', () => {
+  const mk = (scadenze = [], user = { id: 102, nome: 'Bruno', isAdmin: true, edificioId: 1 }) => {
+    const app = loadApp({ now: '2027-01-10T09:00:00' });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], page: 'vita', vitaTab: 'scadenze', user, scadenze, pendingFiles: [],
+      fornitori: [{ id: 5, nome: 'Assicura <b>', edificioId: 1 }],
+      condomini: [{ id: 102, nome: 'Bruno', isAdmin: true, email: 'b@qa.test', edificioId: 1 }, { id: 103, nome: 'Marta', email: 'm@qa.test', edificioId: 1 }] });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    app.salvati = [];
+    app.save = (k, v) => { app.salvati.push(k); return Promise.resolve(true); };
+    return app;
+  };
+  const s = (id, data, extra = {}) => ({ id, titolo: 'Voce ' + id, data, tipo: 'altro', ripetiMesi: 0, edificioId: 1, ...extra });
+  // Finta pagina con i soli campi indicati.
+  const campi = (app, valori) => { const el = {}; app.document.getElementById = (id) => el[id] || null;
+    for (const [k, v] of Object.entries(valori)) el[k] = { style: {}, dataset: {}, ...v }; return el; };
+
+  it('prossima data: fine mese, anno bisestile, ritardi lunghi e valori non validi', () => {
+    const app = mk();
+    assert.strictEqual(app.prossimaScadenza('2027-01-31', 1, '2027-01-31'), '2027-02-28');
+    assert.strictEqual(app.prossimaScadenza('2027-01-31', 1, '2027-02-28'), '2027-03-31');
+    assert.strictEqual(app.prossimaScadenza('2028-02-29', 12, '2028-03-01'), '2029-02-28');
+    assert.strictEqual(app.prossimaScadenza('2020-12-15', 6, '2027-01-10'), '2027-06-15');
+    assert.strictEqual(app.prossimaScadenza('2027-03-31', 12, '2027-01-10'), '2028-03-31', 'fatta in anticipo: mai la stessa data');
+    assert.strictEqual(app.prossimaScadenza('2027-02-30', 12), '');
+    assert.strictEqual(app.prossimaScadenza('2027-01-31', 0), '');
+  });
+  it('giorni mancanti: esatti anche attraverso il cambio dell\'ora', () => {
+    const app = mk();
+    assert.strictEqual(app.giorniAllaScadenza('2027-03-29', '2027-03-27'), 2);
+    assert.strictEqual(app.giorniAllaScadenza('2027-11-01', '2027-10-30'), 2);
+    assert.strictEqual(app.giorniAllaScadenza('non valida'), null);
+  });
+  it('elenco: dalla più vicina, scadute in rosso, concluse a parte, testo sempre protetto', () => {
+    const app = mk([s(1, '2027-06-01'), s(2, '2027-01-08', { titolo: '<img src=x>', fornitoreId: 5 }), s(3, '2026-05-01', { chiusa: true }), s(4, '2027-01-10'), s(9, '2027-01-11', { edificioId: 2 })]);
+    const h = app.renderScadenzeTab();
+    assert.ok(h.indexOf('data-scadenza="2"') < h.indexOf('data-scadenza="4"') && h.indexOf('data-scadenza="4"') < h.indexOf('data-scadenza="1"'));
+    assert.ok(h.includes('Scaduta da 2 giorni') && h.includes('Scade oggi') && h.includes('Scadenze concluse (1)'));
+    assert.ok(!h.includes('data-scadenza="9"'), 'altro condominio');
+    assert.ok(!h.includes('<img src=x>') && h.includes('Assicura &lt;b&gt;'));
+  });
+  it('chi non amministra vede le scadenze ma nessun pulsante per cambiarle', () => {
+    const app = mk([s(1, '2027-06-01'), s(3, '2026-05-01', { chiusa: true })], { id: 103, nome: 'Marta', canEdit: true, edificioId: 1 });
+    const h = app.renderScadenzeTab();
+    assert.ok(h.includes('Voce 1'));
+    assert.ok(!/btn-nuova-scadenza|data-(edit|del|fatta|riapri)-scadenza/.test(h));
+  });
+  it('la scheda dice chi riceve i promemoria e avvisa se non li riceve nessuno', () => {
+    const app = mk();
+    assert.ok(app.renderModalScadenza(null).includes('La riceve: Bruno.'));
+    app.__get('state').condomini[0].emailNotifiche = false;
+    assert.ok(app.renderModalScadenza(null).includes('non la riceverebbe nessuno'));
+  });
+  it('"Fatta": chi si ripete passa alla data dopo e resta aperta, chi non si ripete si conclude; lo storico cresce', () => {
+    const prova = (rec, extra) => {
+      const app = mk([rec]);
+      const el = campi(app, { 'btn-conferma-fatta': { dataset: { id: '1' } }, 'sf-data': { value: '2027-01-09' }, 'sf-nota': { value: 'ok' }, 'sf-err': {}, ...extra });
+      app.bindSchedaScadenze();
+      el['btn-conferma-fatta'].onclick();
+      return { r: app.__get('state').scadenze[0], el, app };
+    };
+    const a = prova(s(1, '2027-01-08', { ripetiMesi: 12, storicoAggiornamenti: [{ data: '2026-01-08', autore: 'X', nota: 'Fatta' }] }), { 'sf-prossima': { value: '2028-01-08' } });
+    assert.strictEqual(a.r.data, '2028-01-08'); assert.strictEqual(a.r.chiusa, false);
+    assert.strictEqual(a.r.storicoAggiornamenti.length, 2);
+    assert.strictEqual(a.r.storicoAggiornamenti[1].nota, 'Fatta (scadenza del 08/01/2027): ok');
+    assert.strictEqual(a.r.storicoAggiornamenti[1].autore, 'Bruno');
+    const b = prova(s(1, '2027-01-08'), {});
+    assert.strictEqual(b.r.chiusa, true); assert.strictEqual(b.r.data, '2027-01-08');
+    const c = prova(s(1, '2027-01-08', { ripetiMesi: 12 }), { 'sf-prossima': { value: '2027-01-08' } });
+    assert.strictEqual(c.app.salvati.length, 0, 'data non successiva: non si salva');
+    assert.match(c.el['sf-err'].textContent, /dopo quella del 08\/01\/2027/);
+    const d = prova(s(1, '2027-01-08'), { 'sf-data': { value: '2027-01-11' } });
+    assert.strictEqual(d.app.salvati.length, 0, 'fatta nel futuro: non si salva');
+  });
+  it('la modifica conserva storico e allegati; senza titolo o data non si salva', () => {
+    const app = mk([s(1, '2027-06-01', { storicoAggiornamenti: [{ nota: 'x' }], allegati: [{ id: 7 }] })]);
+    const el = campi(app, { 'btn-save-scadenza': { dataset: { id: '1' } }, 'sc-titolo': { value: '' }, 'sc-data': { value: '2027-07-01' }, 'sc-tipo': { value: 'contratto' },
+      'sc-ripeti': { value: '6' }, 'sc-fornitore': { value: '5' }, 'sc-note': { value: '' }, 'sc-promemoria': { checked: false }, 'sc-err': {} });
+    app.bindSchedaScadenze();
+    el['btn-save-scadenza'].onclick();
+    assert.strictEqual(app.salvati.length, 0);
+    el['sc-titolo'].value = 'Nuovo';
+    el['btn-save-scadenza'].onclick();
+    const r = app.__get('state').scadenze[0];
+    assert.deepStrictEqual([r.titolo, r.data, r.ripetiMesi, r.fornitoreId, r.promemoria, r.storicoAggiornamenti.length, r.allegati.length], ['Nuovo', '2027-07-01', 6, 5, false, 1, 1]);
   });
 });

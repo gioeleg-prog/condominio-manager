@@ -11,6 +11,7 @@ const VITA_TABS = [
   {id:'verbali',  label:'📋 Verbali'},
   {id:'lavori',   label:'🛠️ Lavori'},
   {id:'delibere', label:'📜 Delibere'},
+  {id:'scadenze', label:'📅 Scadenze'},
 ];
 
 function renderVita() {
@@ -20,12 +21,13 @@ function renderVita() {
     verbali: renderVerbaliTab,
     lavori: renderLavoriTab,
     delibere: renderDelibereTab,
+    scadenze: renderScadenzeTab, // js/sezioni/scadenze.js
   }[tab] || renderBachecaTab;
 
   return `
   <div>
     <div class="page-header">
-      <div><div class="page-title">Vita condominiale ${btnGuida()}</div><div class="page-sub">Bacheca, verbali, lavori e delibere</div></div>
+      <div><div class="page-title">Vita condominiale ${btnGuida()}</div><div class="page-sub">Bacheca, verbali, lavori, delibere e scadenze</div></div>
     </div>
     <div class="bil-tabs">
       ${VITA_TABS.map(t=>`<button class="bil-tab vita-tab ${tab===t.id?'active':''}" data-vita-tab="${t.id}">${t.label}</button>`).join('')}
@@ -538,6 +540,9 @@ function bindAzioniVita() {
   document.querySelectorAll('[data-vita-tab]').forEach(t => {
     t.onclick = () => setState({vitaTab: t.dataset.vitaTab});
   });
+  // Telefono: le schede scorrono in orizzontale, quella aperta deve restare visibile.
+  const aperta = document.querySelector('.vita-tab.active'), barra = aperta?.parentElement;
+  if (barra && barra.scrollWidth > barra.clientWidth) barra.scrollLeft += aperta.getBoundingClientRect().left - barra.getBoundingClientRect().left - 40;
   // Nuovo avviso bacheca
   const bNuovoAvviso = document.getElementById('btn-nuovo-avviso');
   if (bNuovoAvviso) bNuovoAvviso.onclick = () => setState({modal:{type:'avviso', data:null}});
