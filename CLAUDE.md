@@ -10,8 +10,8 @@ App web per la gestione dei condomini (neridarimini20.it). JavaScript semplice c
 
 ## Struttura
 - `index.html` carica `css/` e `js/`. `js/core/` ha il codice trasversale (`avvio.js` si carica per ultimo); ogni area funzionale ha il suo file in `js/sezioni/`; `azioni.js` e `schede.js` fanno solo da regia.
-- `functions/` ha un file per area (notifiche, permessi, profilo, limiti, controllo, backup, drive). Tutte le funzioni stanno in `europe-west1` (da `REGIONI_CALLABLE`).
-- `firestore.rules` e `storage.rules`: `appdata/{key}` è una **lista chiusa**. Ogni nuova chiave `cm_*` va aggiunta a mano agli elenchi di lettura e scrittura e coperta da un test in `test/rules.spec.js`. Il margine delle 1000 espressioni è stretto: prova il caso peggiore.
+- `functions/` ha un file per area (notifiche, permessi, profilo, limiti, controllo, backup, drive, drive-file). Tutte le funzioni stanno in `europe-west1` (da `REGIONI_CALLABLE`).
+- `firestore.rules` e `storage.rules`: `appdata/{key}` è una **lista chiusa**. Ogni nuova chiave `cm_*` va aggiunta a mano agli elenchi di lettura e scrittura, e così ogni nuova collezione di `buildings/{id}`, e coperta da un test in `test/rules.spec.js`. Il margine delle 1000 espressioni è stretto: prova il caso peggiore.
 - `index.staging.html` è identico a `index.html` tranne la configurazione: non modificarlo a mano.
 - `qa/` test e banco di misura, `scripts/` strumenti e migrazioni, `quality/` profilo e report della squadra qualità (report ignorati da git).
 
@@ -31,15 +31,23 @@ La CI (`.github/workflows/test.yml`) esegue le quattro suite a ogni PR. I test g
 ## Pubblicazione
 - Progetti Firebase: produzione `condominio-manager-9e99a`, staging `neridarimini-staging`. L'app va online da sola al merge su `main` (GitHub Pages).
 - Il deploy lo lancio io, con `--non-interactive` e **mai con `--force`**: prima staging (solo regole e storage), poi produzione. Se il deploy chiede di cancellare funzioni, fermati e chiedi.
-- Ordine sicuro: prima le funzioni, poi il merge (l'app non deve chiamare funzioni che non esistono).
+- Ordine sicuro: funzioni, poi le regole che **allargano** (nuova collezione, campo o spazio file), poi il merge; le regole che **restringono** solo dopo il merge e la cache di Pages (circa 10 minuti), altrimenti chi ha la pagina vecchia viene rifiutato.
 - Per la produzione chiedi sempre la conferma esplicita dell'utente in chat. Non leggere dati di produzione e non lanciare gli script `*-prod-*` (`inspect-prod-condomini`, `migrate-prod-roles`, `seed-prod-superadmin`).
 - Test distruttivi, prove di attacco e migrazioni di prova: solo su emulatori o staging.
 
 ## Regole del progetto da non dimenticare
 - Testo dell'utente dentro HTML: sempre con `esc()`.
 - Metadati `_` e cancellazione logica vanno rispettati dalle scritture nuove. Lo storico dei movimenti è intoccabile (con movimenti si archivia, non si elimina).
+- Preventivo: le ordinarie si propongono dal consuntivo di un anno a scelta, una riga per categoria; le straordinarie si aggiungono **solo a mano**. Le spese nascono solo alla conferma.
+- Un dato riservato agli amministratori va bloccato nelle regole **e** sul file, non solo nascosto nella pagina.
 - La competenza nei subentri è sempre per giorno. Prima di lavorare su conti, subentri, ruoli o regole rileggi i log `quality/reports/*riparazione*` e le decisioni già prese.
 - Stile: Geist, `--primary` nero/bianco, tutto in `css/stile.css`; stampa in `css/stampa.css`, grafici con i colori `--g-*` di `js/core/grafici.js`.
 
 ## Agenti di qualità
-In `~/.claude/agents/condominio/` ci sono 16 agenti tarati su questo progetto (direttore-qualita, guardiano-sicurezza, revisore-codice, coerenza-progetto, simulatore-anno, consulente-norme, riparatore…). Si lanciano solo su richiesta esplicita, per nome. Profilo: `quality/profilo-progetto.md` (non tracciato).
+In `~/.claude/agents/condominio/` ci sono 17 agenti tarati su questo progetto, in quattro aree. Si lanciano solo su richiesta esplicita, per nome; `direttore-qualita` in modalità `piano` dice quali servono.
+- **Conti e norme:** simulatore-anno, avversario-regole, consulente-norme.
+- **Sicurezza e dati:** guardiano-sicurezza (anche prova d'attacco), avversario-tecnico, custode-dati, custode-privacy.
+- **Qualità dell'app:** revisore-codice, collaudo-funzionale, occhio-condomino, utente-imprevedibile, misuratore-prestazioni.
+- **Progetto e rilasci:** direttore-qualita, coerenza-progetto (anche librerie), pronto-rilascio, analista-funzionalita, riparatore.
+
+Profilo: `quality/profilo-progetto.md` (non tracciato). Una decisione nuova dell'utente, una collezione o una funzione nuova va scritta anche lì.
