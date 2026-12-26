@@ -4515,3 +4515,64 @@ describe('UNIT — prepara preventivo', () => {
     assert.strictEqual(app.annoDaPreparare(new Date(Y, 0, 10)), Y);
   });
 });
+
+// Controllo settimanale di librerie e versioni (functions/tecnologia.js), con fonti finte: nessuna richiesta in rete.
+describe('UNIT — controllo settimanale della tecnologia', () => {
+  let t;
+  before(() => {
+    process.env.FUNCTIONS_EMULATOR = 'true';
+    t = require('module').createRequire(require('path').join(__dirname, '..', 'functions', 'package.json'))('./tecnologia')._test;
+  });
+  const ORA = Date.parse('2026-12-28T07:30:00Z');
+  const lock = (v) => JSON.stringify({ packages: { '': { dependencies: { nodemailer: '^10' } }, 'node_modules/nodemailer': { version: v },
+    'node_modules/nodemailer/node_modules/@a/interna': { version: '1.0.0' } } });
+  const VUL = { summary: 'Prova <b>', database_specific: { severity: 'HIGH' }, affected: [{ package: { name: 'nodemailer' }, ranges: [{ events: [{ introduced: '0' }, { fixed: '9.0.1' }, { fixed: '10.6.12' }] }] }] };
+  // Fonti finte: `vul` = librerie vulnerabili, `ultime` = ultima versione, `rotte` = host che non rispondono.
+  const fonti = ({ vul = [], ultime = {}, rotte = [], eol = '2030-04-30', chieste = [] } = {}) => async (url, opz) => {
+    chieste.push([url, opz?.body || '']);
+    if (rotte.some((r) => url.includes(r))) throw new Error('non risponde');
+    if (url.endsWith('js/firebase.js')) return "from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js'";
+    if (url.endsWith('rendiconto.js')) return "['js/vendor/jspdf-4.2.1.umd.min.js', 'js/vendor/jspdf-autotable-5.0.8.min.js']";
+    if (url.endsWith('querybatch')) return JSON.stringify({ results: JSON.parse(opz.body).queries.map((q) => (vul.includes(q.package.name) ? { vulns: [{ id: 'GHSA-x' }] } : {})) });
+    if (url.includes('/v1/vulns/')) return JSON.stringify(VUL);
+    if (url.includes('registry.npmjs.org')) { const n = decodeURIComponent(url.split('/')[3]); return JSON.stringify({ version: ultime[n] || { nodemailer: '10.6.11', firebase: '12.19.0', jspdf: '4.2.1', 'jspdf-autotable': '5.0.8' }[n] }); }
+    if (url.includes('endoflife.date')) return JSON.stringify([{ cycle: '22', eol }]);
+    throw new Error('richiesta non prevista: ' + url);
+  };
+  const esamina = (o = {}) => t.esamina({ prendi: fonti(o), ora: ORA, node: 'v22.20.0', lockPubblicato: lock('10.6.11') });
+
+  it('tutto aggiornato: nessuna voce, e l\'email dice che è tutto a posto', async () => {
+    const e = await esamina();
+    assert.deepStrictEqual(e, { daFare: [], daPianificare: [], minori: [], nonVerificati: [] });
+    assert.match(t.componi(e).oggetto, /tutto a posto/);
+  });
+  it('vulnerabilità nelle funzioni: da fare, con gravità e prima versione corretta successiva a quella usata', async () => {
+    const e = await esamina({ vul: ['nodemailer'] });
+    const f = e.daFare.find((x) => x.includes('nelle funzioni'));
+    assert.match(f, /nodemailer 10\.6\.11 .*vulnerabilità alta \(GHSA-x\).*Corretta dalla 10\.6\.12/);
+    assert.ok(!t.componi(e).html.includes('Prova <b>'), 'testo esterno senza escape');
+  });
+  it('librerie della pagina riconosciute; versione grande da pianificare, piccola fra le minori', async () => {
+    const e = await esamina({ ultime: { firebase: '13.5.1', jspdf: '4.2.2' } });
+    assert.ok(e.daPianificare.some((x) => x.startsWith('firebase (pagina): 12.19.0 → 13.5.1')));
+    assert.ok(e.minori.some((x) => x.startsWith('jspdf (pagina): 4.2.1 → 4.2.2')));
+  });
+  it('fine del supporto di Node: niente oltre 180 giorni, da pianificare prima, da fare negli ultimi 60 e dopo', async () => {
+    const dove = async (eol) => { const e = await esamina({ eol }); return e.daFare.some((x) => x.startsWith('Node 22')) ? 'fare' : e.daPianificare.some((x) => x.startsWith('Node 22')) ? 'pianificare' : 'niente'; };
+    assert.deepStrictEqual(await Promise.all(['2028-04-30', '2027-04-30', '2027-02-01', '2026-12-01', true].map(dove)), ['niente', 'pianificare', 'fare', 'fare', 'fare']);
+  });
+  it('fonti che non rispondono: mai "tutto a posto", e le altre verifiche si fanno lo stesso', async () => {
+    const e = await esamina({ rotte: ['osv.dev', 'endoflife.date'], ultime: { jspdf: '4.2.2' } });
+    assert.strictEqual(e.nonVerificati.length, 3);
+    assert.strictEqual(e.minori.length, 1);
+    assert.match(t.componi(e).oggetto, /controllo incompleto/);
+    assert.strictEqual((await esamina({ rotte: ['neridarimini20'] })).nonVerificati.length, 1);
+  });
+  it('alle fonti vanno solo nomi e versioni di librerie', async () => {
+    const chieste = [];
+    await t.esamina({ prendi: fonti({ chieste }), ora: ORA, node: 'v22.20.0', lockPubblicato: lock('10.6.11') });
+    const host = new Set(chieste.map(([u]) => new URL(u).host));
+    assert.deepStrictEqual([...host].sort(), ['api.osv.dev', 'endoflife.date', 'neridarimini20.it', 'registry.npmjs.org']);
+    for (const [, corpo] of chieste.filter(([, c]) => c)) for (const q of JSON.parse(corpo).queries) assert.deepStrictEqual(Object.keys(q), ['package', 'version']);
+  });
+});

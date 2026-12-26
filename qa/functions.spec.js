@@ -1689,3 +1689,34 @@ describe('INTEGRAZIONE — il mio profilo (il condomino corregge i propri dati)'
     assert.strictEqual(versioni.contatti.ms, (await contatti())._updatedAt.toMillis());
   });
 });
+
+// Resoconto del lunedì (functions/tecnologia.js): email simulata e fonti finte.
+describe('INTEGRAZIONE — controllo settimanale della tecnologia', function () {
+  this.timeout(40000);
+  let t, c;
+  before(() => { process.env.FUNCTIONS_EMULATOR = 'true'; t = fnReq('./tecnologia')._test; c = fnReq('./controllo')._test; });
+  beforeEach(async () => { await seed(); });
+  const rotto = { prendi: async () => { throw new Error('non risponde <dettaglio>'); } };
+  it('email al Super Admin anche con le fonti ferme, una volta sola al giorno; nel database solo i numeri', async () => {
+    const r = await t.eseguiControlloTecnologia(rotto);
+    assert.strictEqual(r.email, 'simulata');
+    assert.ok(r.nonVerificati > 0);
+    const a = (await admin.collection('serviceAlerts').get()).docs.map((d) => d.data());
+    assert.strictEqual(a.length, 1);
+    assert.deepStrictEqual(a[0].destinatari, ['superadmin@qa.test']);
+    const s = (await admin.doc('appSettings/controlloTecnologia').get()).data();
+    assert.ok(!JSON.stringify([s, a[0]]).includes('dettaglio'));
+    assert.strictEqual((await t.eseguiControlloTecnologia(rotto)).email, 'già inviata oggi');
+  });
+  it('controllo delle 7:30: segnala il resoconto saltato o non inviato, non quello mai partito', async () => {
+    const d = admin.doc('appSettings/controlloTecnologia'), ora = Date.now(), G = 86400000;
+    await d.delete();
+    assert.strictEqual(await c.controllaTecnologia(ora), null);
+    await d.set({ at: new Date(ora - 7 * G), email: 'inviata' });
+    assert.strictEqual(await c.controllaTecnologia(ora), null);
+    await d.set({ at: new Date(ora - 9 * G), email: 'inviata' });
+    assert.match((await c.controllaTecnologia(ora)).titolo, /non eseguito/);
+    await d.set({ at: new Date(ora), email: 'errore', errore: 'Invalid login' });
+    assert.match((await c.controllaTecnologia(ora)).titolo, /non inviato/);
+  });
+});
