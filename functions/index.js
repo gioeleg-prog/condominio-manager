@@ -5,6 +5,7 @@ const { getStorage } = require('firebase-admin/storage');
 const { backupNotturno } = require('./backup');
 const { REGIONI_CALLABLE } = require('./regioni');
 const { copiaSuDrive } = require('./drive');
+const { copiaFileSuDrive, copiaFileNotturna } = require('./drive-file');
 const { defineSecret } = require('firebase-functions/params');
 // Credenziali per la copia su Google Drive (scripts/drive-autorizza.js).
 const DRIVE_BACKUP = defineSecret('DRIVE_BACKUP');
@@ -505,6 +506,12 @@ exports.dailyBackup = onSchedule({ schedule: '0 3 * * *', timeZone: 'Europe/Rome
     pulisci: purgeOldClientErrors,
     copia: (body, giorno) => copiaSuDrive(DRIVE_BACKUP.value(), body, giorno),
   });
+});
+
+// Ogni notte alle 3:20 i file caricati (allegati) nuovi vanno sullo stesso Drive: vedi drive-file.js.
+// maxInstances 1: due copie insieme caricherebbero gli stessi file due volte.
+exports.copiaFile = onSchedule({ schedule: '20 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1, secrets: [DRIVE_BACKUP] }, async () => {
+  await copiaFileNotturna(db, () => copiaFileSuDrive(DRIVE_BACKUP.value(), getStorage().bucket()));
 });
 
 async function purgeOldClientErrors() {

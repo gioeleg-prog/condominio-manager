@@ -4,6 +4,7 @@
 //  • controlloServizio: ogni mattina alle 7:30 (dopo il backup delle 3) verifica
 //      - backup notturno: riuscito e non più vecchio di 26 ore (alle 7:30 quello
 //        della notte ha 4,5 ore, quello del giorno prima 28,5), con la copia su Google Drive;
+//      - copia notturna dei file su Google Drive (drive-file.js), alle stesse condizioni;
 //      - errori dell'app (clientErrors) nelle ultime 24 ore: almeno 10, oppure
 //        almeno 5 e il triplo della media giornaliera dei 7 giorni prima;
 //      - email ai condomini non partite nelle ultime 24 ore (storico invii:
@@ -44,7 +45,7 @@ const db = () => getFirestore();
 const ms = (t) => (t?.toMillis ? t.toMillis() : (t instanceof Date ? t.getTime() : 0));
 const quando = (m) => new Date(m).toLocaleString('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-// ─── I tre controlli: ognuno ritorna null oppure { titolo, righe[] } ──
+// ─── I controlli: ognuno ritorna null oppure { titolo, righe[] } ──
 async function controllaBackup(ora) {
   const s = await db().doc('appSettings/backupStatus').get();
   if (!s.exists) return { titolo: 'Nessun backup automatico registrato', righe: ['Il backup notturno delle 3 non ha mai salvato il suo esito.'] };
@@ -61,6 +62,21 @@ async function controllaBackup(ora) {
   const n = b.drive?.nonRimossi;
   if (n > 0) return { titolo: 'Backup vecchi su Google Drive non cancellati', righe: [`${n} ${n === 1 ? 'copia da togliere è rimasta' : 'copie da togliere sono rimaste'} nella cartella "Backup Condominio": il motivo è nei log di Cloud Functions (dailyBackup drive).`] };
   return null;
+}
+
+// Copia dei file caricati (drive-file.js). La copia riuscita ma da tenere d'occhio è comunque segnalata.
+const SOGLIA_SPARITI = 20, SOGLIA_LIBERO_MB = 1024;
+async function controllaFile(ora) {
+  const s = await db().doc('appSettings/fileBackupStatus').get();
+  if (!s.exists) return { titolo: 'Copia dei file mai eseguita', righe: ['La copia notturna dei file su Google Drive (alle 3:20) non ha mai salvato il suo esito.'] };
+  const f = s.data();
+  if (f.configurata === false) return { titolo: 'Copia dei file su Google Drive non attiva', righe: ['Manca l\'autorizzazione del Drive: vedi scripts/drive-autorizza.js.'] };
+  if (ora - ms(f.at) > SOGLIA_BACKUP_ORE * ORA) return { titolo: 'Copia dei file non eseguita', righe: [`L'ultima è del ${quando(ms(f.at))}.`] };
+  if (f.ok === false) return { titolo: 'Copia dei file su Google Drive non riuscita', righe: [(f.errori ? `${f.errori} operazioni non riuscite. ` : '') + unaRiga(f.error || 'errore sconosciuto', 300)] };
+  const righe = [];
+  if (f.segnati >= SOGLIA_SPARITI) righe.push(`Stanotte ${f.segnati} file non risultano più nell'app: se non li avete cancellati voi, le copie restano sul Drive per 90 giorni.`);
+  if (f.liberoMB != null && f.liberoMB < SOGLIA_LIBERO_MB) righe.push(`Sul Drive restano solo ${f.liberoMB} MB liberi.`);
+  return righe.length ? { titolo: 'Copia dei file da controllare', righe } : null;
 }
 
 async function controllaErrori(ora) {
@@ -104,9 +120,9 @@ async function controllaEmail(ora) {
   return righe.length ? { titolo: `${righe.length} ${righe.length === 1 ? 'email ai condomini non partita' : 'email ai condomini non partite'}`, righe } : null;
 }
 
-// I tre controlli insieme: uno che fallisce (es. lettura di Firestore) diventa
+// I controlli insieme: uno che fallisce (es. lettura di Firestore) diventa
 // un problema "Controllo … non riuscito" e non fa perdere gli altri.
-const CONTROLLI = [['del backup', controllaBackup], ['degli errori dell\'app', controllaErrori], ['delle email ai condomini', controllaEmail]];
+const CONTROLLI = [['del backup', controllaBackup], ['della copia dei file', controllaFile], ['degli errori dell\'app', controllaErrori], ['delle email ai condomini', controllaEmail]];
 
 async function raccogli(controlli, ora) {
   const esiti = await Promise.all(controlli.map(([nome, f]) => f(ora).catch((e) => {
@@ -224,4 +240,4 @@ exports.provaAvvisi = onCall({ region: REGIONI_CALLABLE, secrets: [GMAIL_APP_PAS
   return eseguiControllo({ prova: true, autoreUid: request.auth.uid });
 });
 
-exports._test = { eseguiControllo, raccogli, controllaBackup, controllaErrori, controllaEmail, destinatari, componi };
+exports._test = { eseguiControllo, raccogli, controllaBackup, controllaFile, controllaErrori, controllaEmail, destinatari, componi };

@@ -1074,6 +1074,8 @@ describe('INTEGRAZIONE — avvisi automatici al Super Admin', function () {
   });
   beforeEach(async () => { await seed(); });
   const avvisi = async () => (await admin.collection('serviceAlerts').get()).docs.map((d) => ({ id: d.id, ...d.data() }));
+  const fileOk = () => admin.doc('appSettings/fileBackupStatus').set({ ok: true, configurata: true, at: new Date(), copiati: 0, errori: 0, segnati: 0, liberoMB: 9000 });
+  beforeEach(fileOk);
   const backupOk = (oreFa = 4) => admin.doc('appSettings/backupStatus').set({ ok: true, at: new Date(Date.now() - oreFa * 3600000), docs: 50, error: null });
   const errori = (n, oreFa = 1) => Promise.all(Array.from({ length: n }, (_, i) =>
     admin.collection('clientErrors').add({ message: i % 3 ? 'TypeError: x is undefined' : 'Salvataggio rifiutato', uid: 'u', at: new Date(Date.now() - oreFa * 3600000) })));
@@ -1323,6 +1325,141 @@ describe('UNITÀ — copia del backup su Google Drive', function () {
       assert.deepStrictEqual(cancellati, ['2026-08-10', '2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14'], 'il primo del mese/anno resta');
       assert.deepStrictEqual([r.ok, r.rimossi, r.nonRimossi], [true, 2, 3]);
     });
+  });
+});
+
+// Copia dei file (functions/drive-file.js): archivio vero dell'emulatore, Google Drive finto in memoria.
+describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function () {
+  this.timeout(30000);
+  const crypto = require('crypto');
+  const df = fnReq('./drive-file');
+  const cred = JSON.stringify({ client_id: 'x', client_secret: 'y', refresh_token: 'z' });
+  const bucket = () => getStorage().bucket('demo-qa.appspot.com');
+  const P = 'buildings/1/allegati/';
+  const metti = (nome, testo, tipo = 'application/pdf') => bucket().file(P + nome).save(Buffer.from(testo), { contentType: tipo, resumable: false });
+  const leggi = async (nome) => (await bucket().file(P + nome).download())[0].toString();
+  const vero = global.fetch;
+  let drive, guasto, caricamenti;
+  beforeEach(async () => {
+    await bucket().deleteFiles({ prefix: 'buildings/', force: true });
+    drive = new Map(); guasto = () => null; caricamenti = 0;
+    const ris = (x, status = 200) => new Response(status === 204 ? null : typeof x === 'string' || Buffer.isBuffer(x) ? x : JSON.stringify(x), { status });
+    global.fetch = async (url, opz = {}) => {
+      const u = String(url?.url || url);
+      if (!/googleapis\.com/.test(u)) return vero(url, opz);
+      if (opz.signal?.aborted) throw opz.signal.reason;
+      const g = guasto(u, opz); if (g) return g;
+      if (u.startsWith('https://oauth2')) return ris({ access_token: 't' });
+      if (u.includes('/about?')) return ris({ storageQuota: { limit: String(15 * 2 ** 30), usage: String(5 * 2 ** 30) } });
+      if (u.includes('/upload/')) {
+        caricamenti++;
+        const corpo = Buffer.from(opz.body), testo = corpo.toString('latin1'), fine = testo.indexOf('\r\n\r\n', testo.indexOf('\r\n\r\n') + 4) + 4;
+        const parti = testo.split('\r\n\r\n'), meta = JSON.parse(Buffer.from(parti[1].split('\r\n--')[0], 'latin1').toString('utf8'));
+        const dati = corpo.subarray(fine, testo.lastIndexOf('\r\n--')), id = 'd' + (drive.size + 1) + '-' + caricamenti;
+        drive.set(id, { id, name: meta.name, size: String(dati.length), md5Checksum: crypto.createHash('md5').update(dati).digest('hex'), mimeType: /Content-Type: (.*)$/.exec(parti[1])[1], createdTime: new Date().toISOString(), appProperties: {}, dati });
+        return ris(drive.get(id));
+      }
+      const id = /\/files\/([^?]+)/.exec(u)?.[1];
+      if (opz.method === 'DELETE') { drive.delete(id); return ris({}, 204); }
+      if (opz.method === 'PATCH') { const p = JSON.parse(opz.body).appProperties, f = drive.get(id); for (const [k, v] of Object.entries(p)) if (v === null) delete f.appProperties[k]; else f.appProperties[k] = v; return ris({ id }); }
+      if (id) return ris(drive.get(id).dati);
+      if (decodeURIComponent(u).includes('in parents')) { // una copia per pagina: prova anche lo scorrimento delle pagine
+        const tutti = [...drive.values()].map(({ dati, ...f }) => f), n = Number(/pageToken=(\d+)/.exec(u)?.[1] || 0);
+        return ris({ files: tutti.slice(n, n + 1), ...(n + 1 < tutti.length ? { nextPageToken: String(n + 1) } : {}) });
+      }
+      assert.ok(decodeURIComponent(u).includes("name='File Condominio'"), 'cartella sbagliata: ' + u);
+      return ris({ files: [{ id: 'cart' }] });
+    };
+  });
+  afterEach(() => { global.fetch = vero; });
+  const copia = (opz) => df.copiaFileSuDrive(cred, bucket(), opz);
+  const nomi = () => [...drive.values()].map((f) => f.name).sort();
+
+  it('copia solo i file nuovi, con percorso, tipo e contenuto; la notte dopo non ricarica nulla', async () => {
+    await metti('1_fattura però.pdf', 'uno'); await metti('2_foto.jpg', 'due', 'image/jpeg');
+    await bucket().file('backups/2026-01-01.json').save('{}');
+    const r = await copia();
+    assert.deepStrictEqual([r.ok, r.copiati, r.totale, r.errori, r.rimasti, r.liberoMB], [true, 2, 2, 0, 0, 10240]);
+    assert.deepStrictEqual(nomi(), [P + '1_fattura però.pdf', P + '2_foto.jpg']);
+    assert.strictEqual([...drive.values()].find((f) => f.name.endsWith('jpg')).mimeType, 'image/jpeg');
+    const r2 = await copia();
+    assert.deepStrictEqual([r2.copiati, r2.segnati, caricamenti], [0, 0, 2]);
+    assert.ok(!JSON.stringify([r, r2]).includes('fattura'), 'nessun nome di file nell\'esito');
+  });
+  it('file cancellato dall\'app: segnato, tenuto 90 giorni, poi tolto; se ricompare il segno va via', async () => {
+    await metti('1_a.pdf', 'uno'); await metti('2_b.pdf', 'due'); await copia({ now: new Date('2026-01-01T03:20:00Z') });
+    await bucket().file(P + '1_a.pdf').delete();
+    const r = await copia({ now: new Date('2026-01-02T03:20:00Z') });
+    assert.deepStrictEqual([r.segnati, r.inAttesa, r.tolti, drive.size], [1, 1, 0, 2]);
+    assert.strictEqual((await copia({ now: new Date('2026-04-01T03:20:00Z') })).tolti, 0, '89 giorni: resta');
+    await metti('1_a.pdf', 'uno'); await copia({ now: new Date('2026-04-01T03:30:00Z') });
+    assert.ok([...drive.values()].every((f) => !f.appProperties.sparitoIl));
+    await bucket().file(P + '1_a.pdf').delete();
+    await copia({ now: new Date('2026-05-01T03:20:00Z') });
+    assert.strictEqual((await copia({ now: new Date('2026-07-30T03:20:00Z') })).tolti, 1);
+    assert.deepStrictEqual(nomi(), [P + '2_b.pdf']);
+  });
+  it('archivio vuoto con copie sul Drive: errore, nulla di segnato o cancellato', async () => {
+    await metti('1_a.pdf', 'uno'); await copia();
+    await bucket().file(P + '1_a.pdf').delete();
+    const r = await copia();
+    assert.strictEqual(r.ok, false);
+    assert.match(r.error, /risulta vuoto/);
+    assert.deepStrictEqual([...drive.values()][0].appProperties, {});
+  });
+  it('un file che non si carica non ferma gli altri; un contenuto diverso è un errore', async () => {
+    await metti('1_a.pdf', 'uno'); await metti('2_b.pdf', 'due'); await metti('3_c.pdf', 'tre');
+    guasto = (u, opz) => !u.includes('/upload/') ? null : Buffer.from(opz.body).includes('1_a.pdf') ? new Response('No such object: demo/buildings/1/allegati/1_a.pdf', { status: 403 })
+      : Buffer.from(opz.body).includes('2_b.pdf') ? new Response(JSON.stringify({ id: 'x', md5Checksum: 'altro' })) : null;
+    const r = await copia();
+    assert.deepStrictEqual([r.ok, r.copiati, r.errori], [false, 1, 2]);
+    assert.ok(r.error && !r.error.includes('.pdf'), 'nome di file nell\'esito: ' + r.error);
+    guasto = () => null;
+    assert.deepStrictEqual([(await copia()).copiati, drive.size], [2, 3], 'la notte dopo riprova');
+  });
+  it('tempo scaduto a metà: registra quanti ne restano, senza errori; al giro dopo finisce', async () => {
+    for (let i = 0; i < 6; i++) await metti(i + '_f.pdf', 'file ' + i);
+    let n = 0;
+    guasto = (u, opz) => u.includes('/upload/') && ++n > 3 ? new Promise((_, ko) => opz.signal.addEventListener('abort', () => ko(opz.signal.reason))) : null;
+    const r = await copia({ limiteMs: 3000 });
+    assert.deepStrictEqual([r.ok, r.copiati, r.rimasti, r.errori], [true, 3, 3, 0]);
+    guasto = () => null;
+    assert.deepStrictEqual([(await copia()).copiati, drive.size], [3, 6]);
+  });
+  it('esito registrato anche se la copia si rompe; senza autorizzazione nessuna chiamata', async () => {
+    const stato = async () => (await admin.doc('appSettings/fileBackupStatus').get()).data();
+    await df.copiaFileNotturna(admin, async () => { assert.strictEqual((await stato()).error, df.FILE_NON_CONCLUSA); throw new Error('HTTP 401 invalid_grant'); });
+    assert.deepStrictEqual([(await stato()).ok, (await stato()).error], [false, 'HTTP 401 invalid_grant']);
+    guasto = () => { throw new Error('chiamata non prevista'); };
+    assert.strictEqual((await df.copiaFileSuDrive('non-configurato', bucket())).configurata, false);
+  });
+  it('ripristino: anteprima senza scritture, poi rimette solo i mancanti e non tocca i presenti', async () => {
+    await metti('1_a.pdf', 'uno'); await metti('2_b.pdf', 'due'); await metti('3_c.pdf', 'tre'); await copia();
+    await bucket().file(P + '1_a.pdf').delete(); await bucket().file(P + '3_c.pdf').delete(); await copia();
+    await metti('2_b.pdf', 'cambiato');
+    const prova = await df.ripristinaFile(cred, bucket());
+    assert.deepStrictEqual([prova.mancanti.length, prova.ripristinati], [2, 0]);
+    assert.strictEqual((await bucket().file(P + '1_a.pdf').exists())[0], false);
+    const r = await df.ripristinaFile(cred, bucket(), { conferma: true, filtro: '1_a' });
+    assert.deepStrictEqual([r.ripristinati, r.errori], [1, []]);
+    assert.strictEqual(await leggi('1_a.pdf'), 'uno');
+    assert.strictEqual((await bucket().file(P + '1_a.pdf').getMetadata())[0].contentType, 'application/pdf');
+    assert.strictEqual(await leggi('2_b.pdf'), 'cambiato');
+    assert.strictEqual((await bucket().file(P + '3_c.pdf').exists())[0], false, 'fuori dal filtro');
+  });
+  it('controllo delle 7:30: mai eseguita, vecchia, non riuscita, molti spariti, poco spazio, tutto bene', async () => {
+    process.env.FUNCTIONS_EMULATOR = 'true';
+    const { controllaFile } = fnReq('./controllo')._test;
+    const ref = admin.doc('appSettings/fileBackupStatus'), ok = { ok: true, configurata: true, at: new Date(), errori: 0, segnati: 0, liberoMB: 9000 };
+    const con = async (x) => { await ref.set({ ...ok, ...x }); return (await controllaFile(Date.now()))?.titolo ?? null; };
+    await ref.delete();
+    assert.strictEqual((await controllaFile(Date.now())).titolo, 'Copia dei file mai eseguita');
+    assert.strictEqual(await con({ at: new Date(Date.now() - 28 * 3600000) }), 'Copia dei file non eseguita');
+    assert.strictEqual(await con({ ok: false, errori: 2, error: 'x' }), 'Copia dei file su Google Drive non riuscita');
+    assert.strictEqual(await con({ ok: false, configurata: false }), 'Copia dei file su Google Drive non attiva');
+    assert.strictEqual(await con({ segnati: 20 }), 'Copia dei file da controllare');
+    assert.strictEqual(await con({ liberoMB: 500 }), 'Copia dei file da controllare');
+    assert.strictEqual(await con({ rimasti: 5 }), null);
   });
 });
 

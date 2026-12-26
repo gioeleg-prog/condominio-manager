@@ -4313,6 +4313,19 @@ describe('UNIT — scadenze del condominio', () => {
 });
 
 // Preparazione del preventivo (js/sezioni/preventivo.js). Dati inventati.
+describe('UNIT — esito della copia dei file', () => {
+  it('riuscita, in corso, non riuscita, non attiva, mai eseguita; testo sempre protetto', () => {
+    const app = loadApp(), at = new Date();
+    assert.ok(app.opsFileHtml(null).includes('nessun esito'));
+    const ok = app.opsFileHtml({ ok: true, at, totale: 12, totaleMB: 3.4, copiati: 1, inAttesa: 2, liberoMB: 10240, rimasti: 0 });
+    assert.ok(ok.includes('1 nuovo copiato') && ok.includes('90 giorni') && ok.includes('10 GB') && !ok.includes('⏳'), ok);
+    assert.ok(app.opsFileHtml({ ok: true, at, totale: 12, totaleMB: 3.4, copiati: 5, rimasti: 7 }).includes('7 file ancora da copiare'));
+    assert.ok(app.opsFileHtml({ ok: false, configurata: false }).includes('non attiva'));
+    const male = app.opsFileHtml({ ok: false, at, error: '<img src=x>', errori: 2, copiati: 1 });
+    assert.ok(male.includes('NON riuscita') && !male.includes('<img'));
+  });
+});
+
 describe('UNIT — prepara preventivo', () => {
   const Y = new Date().getFullYear(), N = Y + 1;
   const o = (id, data, titolo, categoria, preventivo, consuntivo, extra = {}) => ({ id, data, titolo, categoria, tipoSpesa: 'ordinaria', preventivo, consuntivo, split: [], edificioId: 1, ...extra });
