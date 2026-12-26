@@ -396,11 +396,62 @@ async function inviaPromemoriaRate() {
   return n;
 }
 
+// ─── Scadenze del condominio (buildings/{b}/deadlines) ─────────────
+// Email ai soli amministratori del condominio, 30 e 7 giorni prima e poi una volta alla settimana finché
+// la scadenza resta aperta (dal giorno dopo). Un messaggio solo per giorno, con tutte le scadenze del giorno.
+function giorniA(data, oggi) { return Math.round((Date.parse(`${data}T00:00:00Z`) - Date.parse(`${oggi}T00:00:00Z`)) / 86400000); }
+function daRicordare(s, oggi = oggiRoma()) {
+  if (!s || s._deleted || s.chiusa === true || s.promemoria === false || !dataIsoValida(s.data)) return false;
+  const g = giorniA(s.data, oggi);
+  return g === 30 || g === 7 || (g < 0 && (-g - 1) % 7 === 0);
+}
+function quandoScade(s, oggi) {
+  const g = giorniA(s.data, oggi);
+  if (g < 0) return `scaduta da ${-g} ${g === -1 ? 'giorno' : 'giorni'}`;
+  return `fra ${g} giorni`;
+}
+
+async function inviaPromemoriaScadenze(oggi = oggiRoma()) {
+  const edifici = await db().collection('buildings').listDocuments();
+  let n = 0;
+  const falliti = [];
+  for (const e of edifici) {
+    // Un condominio con un problema non toglie l'avviso agli altri.
+    try {
+      const voci = (await e.collection('deadlines').get()).docs.map((d) => d.data()).filter((s) => daRicordare(s, oggi))
+        .sort((a, b) => a.data.localeCompare(b.data));
+      if (!voci.length) continue;
+      const mappa = await condomini(e.id);
+      const chi = [...mappa.entries()].filter(([, m]) => m.isAdmin === true && !motivoEsclusione(m));
+      const edificio = await nomeEdificio(e.id);
+      const riga = (s) => `${unaRiga(s.titolo) || 'Scadenza'}: ${dataIt(s.data)} (${quandoScade(s, oggi)})`;
+      const oggetto = voci.length === 1 ? `Scadenza: ${unaRiga(voci[0].titolo, 90)}, ${quandoScade(voci[0], oggi)}` : `${voci.length} scadenze del condominio da controllare`;
+      const html = pagina(edificio, voci.length === 1 ? 'Scadenza da controllare' : 'Scadenze da controllare',
+        `<ul style="font-size:15px;line-height:1.55;margin:0 0 10px;padding-left:18px">${voci.map((s) => `<li>${escHtml(riga(s))}</li>`).join('')}</ul>`
+        + '<p style="font-size:14px;color:#636363;margin:0">Quando è fatta, premi "✓ Fatta" in Vita condominiale › Scadenze: i promemoria si fermano.</p>',
+        'Email automatica di Condominio Manager per gli amministratori del condominio: non rispondere a questo indirizzo. Per non riceverla togli la spunta "Avvisa gli amministratori per email" dalla scadenza.');
+      const testo = `${edificio}\n\n${voci.map((s) => '- ' + riga(s)).join('\n')}\n\nQuando è fatta, premi "Fatta" in Vita condominiale > Scadenze: i promemoria si fermano.\n\n${SITO}`;
+      const esito = await inviaSingole(e.id, `auto_scadenze_${oggi}`, {
+        oggetto, info: { tipo: 'scadenze' }, orario: false,
+        messaggi: chi.map(([id, m]) => ({ id, nome: m.nome || '', email: String(m.email).trim(), oggetto, html, testo })),
+      });
+      if (esito.inviati) n++;
+    } catch (err) { falliti.push(`${e.id}: ${err.message}`); }
+  }
+  if (falliti.length) throw new Error('Promemoria scadenze non riusciti: ' + falliti.join('; '));
+  return n;
+}
+
+// Rate e scadenze sono indipendenti: un errore nelle prime non ferma le seconde (e viceversa).
 exports.promemoriaRate = onSchedule({ schedule: '0 8 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', secrets: [GMAIL_APP_PASSWORD] }, async () => {
-  await inviaPromemoriaRate();
+  const errori = [];
+  for (const invia of [inviaPromemoriaRate, inviaPromemoriaScadenze]) {
+    try { await invia(); } catch (e) { errori.push(e); }
+  }
+  if (errori.length) throw errori[0];
 });
 
 // Per gli avvisi al Super Admin (controllo.js).
 exports.posta = { GMAIL_APP_PASSWORD, EMULATORE, spedisci, pagina, escHtml, unaRiga, emailValida, dataTraGiorni, ingressoFuturo, uscitaArrivata };
 
-exports._test = { inviaPromemoriaRate, inviaDaApp, motivoEsclusione, dataTraGiorni, ingressoFuturo, uscitaArrivata, contenuto, unaRiga };
+exports._test = { inviaPromemoriaRate, inviaPromemoriaScadenze, daRicordare, inviaDaApp, motivoEsclusione, dataTraGiorni, ingressoFuturo, uscitaArrivata, contenuto, unaRiga };

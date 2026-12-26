@@ -9,12 +9,14 @@ function bindPageActions() {
   bindAzioniConfronto();
   bindAzioniRicerca();
   bindAzioniVita();
+  bindAzioniScadenze();
   bindAzioniEntrate();
   bindAzioniCondomini();
   // Allegati in tabella
   bindAllegatiInTable([
     { records: state.spese, stateKey: 'spese', appdataKey: 'cm_spese' },
     { records: state.verbali, stateKey: 'verbali', appdataKey: 'cm_verbali' },
+    { records: state.scadenze, stateKey: 'scadenze', appdataKey: 'cm_scadenze' },
   ]);
   bindAzioniImpostazioni();
   bindAzioniFornitori();

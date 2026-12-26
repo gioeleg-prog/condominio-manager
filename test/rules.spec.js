@@ -432,7 +432,7 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
 
   describe('matrice ruoli per collezione', () => {
     const finance = ['expenses', 'payments', 'suppliers'];
-    const adminOnly = ['notices', 'minutes', 'works', 'resolutions'];
+    const adminOnly = ['notices', 'minutes', 'works', 'resolutions', 'deadlines'];
     for (const c of finance) {
       it(`${c}: editor e admin scrivono, member no`, async () => {
         await assertSucceeds(editor().doc(`buildings/1/${c}/11`).set(rec('u_editor', 11)));
@@ -447,6 +447,17 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
         await assertFails(member().doc(`buildings/1/${c}/23`).set(rec('u_member', 23)));
       });
     }
+    it('deadlines: la legge tutto il condominio e nessun altro; data malformata e appdata/cm_scadenze negate', async () => {
+      const allegati = Array.from({ length: 10 }, (_, i) => ({ id: 900 + i, nome: 'polizza.pdf', mime: 'application/pdf', size: 10, storagePath: `buildings/1/allegati/${900 + i}_polizza.pdf` }));
+      const s = (id, extra = {}) => rec('u_admin', id, { titolo: 'Polizza', data: '2027-03-31', ripetiMesi: 12, fornitoreId: 5, tipo: 'assicurazione', note: 'x', promemoria: true, chiusa: false, allegati,
+        storicoAggiornamenti: [{ data: '2026-03-31', autore: 'A', nota: 'Fatta' }], ...extra });
+      await assertSucceeds(admin().doc('buildings/1/deadlines/51').set(s(51)));
+      await assertSucceeds(member().doc('buildings/1/deadlines/51').get());
+      await assertFails(ctx('u_m2', { role: 'member', buildingId: '2' }).doc('buildings/1/deadlines/51').get());
+      await assertFails(admin().doc('buildings/1/deadlines/52').set(s(52, { data: '31/03/2027' })));
+      await assertFails(admin().doc('buildings/1/deadlines/51').delete());
+      await assertFails(superA().doc('appdata/cm_scadenze').set({ value: '[]' }));
+    });
     it('members: solo admin; editor no', async () => {
       await assertSucceeds(admin().doc('buildings/1/members/31').set(rec('u_admin', 31, { nome: 'Rossi' })));
       await assertFails(editor().doc('buildings/1/members/32').set(rec('u_editor', 32, { nome: 'Rossi' })));

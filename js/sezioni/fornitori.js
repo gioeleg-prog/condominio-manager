@@ -397,8 +397,9 @@ function bindAzioniFornitori() {
       if (!f) return;
       const myEdIdForn = getUserEdificio(state.user);
       const usato = state.spese.filter(s=>s.fornitoreId===id && (!s.edificioId||s.edificioId===myEdIdForn)).length;
-      const msg = usato > 0
-        ? `"${f.nome}" è associato a ${usato} spese. Eliminandolo le spese perderanno il riferimento. Procedere?`
+      const inScadenze = getScadenzeVisibili().filter(s => String(s.fornitoreId) === String(id)).length;
+      const msg = usato > 0 || inScadenze > 0
+        ? `"${f.nome}" è associato a ${[usato ? usato + ' spese' : '', inScadenze ? inScadenze + (inScadenze === 1 ? ' scadenza' : ' scadenze') : ''].filter(Boolean).join(' e ')}. Eliminandolo perderanno il riferimento. Procedere?`
         : `Eliminare definitivamente "${f.nome}"?`;
       if (!await chiedi(msg)) return;
       const fornitori = state.fornitori.filter(x=>x.id!==id);

@@ -24,6 +24,7 @@ const APPDATA_CONFIG = {
   cm_verbali:         { writeRole: 'adminOnly', stateProp: 'verbali',   coll: 'minutes' },
   cm_lavori:          { writeRole: 'adminOnly', stateProp: 'lavori',    coll: 'works' },
   cm_delibere:        { writeRole: 'adminOnly', stateProp: 'delibere',  coll: 'resolutions' },
+  cm_scadenze:        { writeRole: 'adminOnly', stateProp: 'scadenze',  coll: 'deadlines' },
   cm_edifici:         { stateProp: 'edifici', buildings: true },
   cm_categorie:       {},
   cm_edificio_attivo: { stateProp: 'edificioAttivo' },
