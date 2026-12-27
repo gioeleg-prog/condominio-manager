@@ -175,6 +175,7 @@ nav .section-label { padding: .75rem 1.25rem .35rem; letter-spacing: .06em; }
 .dialogo-attenzione { background: var(--amber-light); color: var(--amber); }
 .dialogo-pericolo .dialogo-icona, .dialogo-errore { background: var(--red-light); color: var(--red); }
 .dialogo-testo { font-size: 14px; line-height: 1.55; color: var(--text2); white-space: pre-line; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; }
+.dialogo-etichetta { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
 .dialogo-campo { width: 100%; min-height: 38px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: 15px; }
 .dialogo-piede { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; margin-top: .25rem; }
 .dialogo-piede .btn { width: auto; }

@@ -1994,6 +1994,130 @@ describe('UNIT — importi: solo maggiori di zero, lettura uniforme (QA-CONS-020
   });
 });
 
+// Controllo del 2026-12-26, gruppo 2: delibera collegata, versamenti di chi è uscito, data vera dell'incasso, preventivo.
+describe('UNIT — errori di fine anno: delibera, incassi e preventivo', () => {
+  const Y = new Date().getFullYear(), N = Y + 1;
+  const oggi = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); };
+  const mk = (extra = {}) => {
+    const app = loadApp();
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, pendingFiles: [], delibere: [], verbali: [], spese: [], entrate: [],
+      user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 },
+      condomini: [{ id: 101, nome: 'Anna', appartamento: 'Int. 1', edificioId: 1, disabled: true, dataUscita: `${Y - 1}-06-01` }, { id: 102, nome: 'Bruno', appartamento: 'Int. 2', edificioId: 1 }, { id: 201, nome: 'Zoe', appartamento: 'B1', edificioId: 2, disabled: true }], ...extra });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    const r = { salvato: null, date: [], conferme: 0 };
+    app.save = (k, v) => { r.salvato = v; return Promise.resolve(true); };
+    app.confermaAnnoPassato = async () => { r.conferme++; return true; };
+    app.chiediData = async (t, o) => { r.date.push(o); return r.risposta === undefined ? o.valore : r.risposta; };
+    return { app, r };
+  };
+  it('la delibera già collegata resta scelta in ogni stato; quelle non approvate e non collegate non si propongono', () => {
+    for (const stato of ['approvata', 'in_corso', 'completata', 'sospesa']) {
+      const { app } = mk({ delibere: [{ id: 7, descrizioneSintetica: 'Tetto', stato, dataApprovazione: `${N}-01-10`, edificioId: 1 }, { id: 8, descrizioneSintetica: 'Facciata', stato: 'sospesa', dataApprovazione: `${N}-01-11`, edificioId: 1 }] });
+      const h = app.renderModalSpesa({ id: 1, data: `${N}-06-01`, titolo: 'Tetto', categoria: 'tetto', tipoSpesa: 'straordinaria', delibereRifId: 7, split: [] });
+      assert.match(h, /<option value="7" selected>/, stato);
+      assert.ok(!h.includes('Facciata'), stato);
+    }
+  });
+  it('versamento: chi non è più attivo è in fondo all\'elenco, quello di un altro condominio no; l\'intestatario non si perde mai', () => {
+    const { app } = mk();
+    const nuovo = app.renderModalEntrata(null);
+    assert.ok(nuovo.includes('Anna — Int. 1 (non più attivo)') && nuovo.indexOf('Bruno — Int. 2') < nuovo.indexOf('Non più attivi') && !nuovo.includes('Zoe'));
+    assert.match(app.renderModalEntrata({ id: 5, condominoId: 101, importo: '400', data: `${Y}-01-10` }), /<option value="101" selected>/);
+    assert.match(app.renderModalEntrata({ id: 5, condominoId: 999, importo: '400', data: `${Y}-01-10` }), /<option value="999" selected>Persona non più in elenco/);
+  });
+  const rata = { id: 5, condominoId: 102, importo: '400', data: `${Y - 1}-12-15`, descrizione: 'Rata', categoria: 'quote', previsionale: true, edificioId: 1 };
+  const valida = async (extra, risposta) => {
+    const { app, r } = mk({ entrate: [{ ...rata, ...extra }] });
+    if (risposta !== undefined) r.risposta = risposta;
+    const btn = { dataset: { validaEntrata: '5' } };
+    app.document.querySelectorAll = (s) => (s === '[data-valida-entrata]' ? [btn] : []);
+    app.bindAzioniEntrate();
+    await btn.onclick();
+    return r;
+  };
+  it('"Valida": una rata di dicembre incassata a gennaio entra con la data vera, non nell\'anno vecchio', async () => {
+    const r = await valida();
+    assert.strictEqual(r.salvato[0].data, oggi());
+    assert.strictEqual(r.salvato[0].previsionale, false);
+    assert.strictEqual(r.conferme, 0, 'l\'anno passato non cambia');
+    assert.strictEqual(r.date[0].max, oggi(), 'nessuna data futura');
+  });
+  it('"Valida": data scelta nell\'anno passato chiede conferma; annullando non si salva; rata futura registrata oggi', async () => {
+    const passato = await valida({}, `${Y - 1}-12-20`);
+    assert.strictEqual(passato.salvato[0].data, `${Y - 1}-12-20`);
+    assert.strictEqual(passato.conferme, 1);
+    assert.strictEqual((await valida({}, null)).salvato, null);
+    assert.strictEqual((await valida({ data: `${N}-03-01` })).salvato[0].data, oggi());
+  });
+  it('matita su una rata prevista: "Valida come effettivo" la valida davvero, "Salva, resta prevista" no', async () => {
+    const prova = async (prev, data) => {
+      const { app, r } = mk({ entrate: [rata] });
+      const h = app.renderModalEntrata(rata);
+      assert.ok(h.includes('modal-salva-prevista') && /id="m-previsionale" value="0"/.test(h));
+      const err = { style: {} }, campi = { 'm-previsionale': { value: prev }, 'entrata-err': err, 'm-condo-s': { value: '102' }, 'm-importo-s': { value: '400' }, 'm-data-s': { value: data }, 'm-desc-s': { value: 'Rata' }, 'm-cat-s': { value: 'quote' } };
+      app.document.getElementById = (id) => campi[id] || null;
+      await app.salvaSchedaEntrata({ data: rata });
+      return { r, err };
+    };
+    const a = await prova('0', rata.data);            // data non toccata: si chiede quella vera
+    assert.strictEqual(a.r.date.length, 1);
+    assert.deepStrictEqual([a.r.salvato[0].previsionale, a.r.salvato[0].data], [false, oggi()]);
+    const c = await prova('0', `${Y}-01-01`);         // data già corretta nella scheda: vale quella
+    assert.deepStrictEqual([c.r.date.length, c.r.salvato[0].previsionale, c.r.salvato[0].data], [0, false, `${Y}-01-01`]);
+    const f = await prova('0', `${N}-05-01`);
+    assert.strictEqual(f.r.salvato, null); assert.match(f.err.textContent, /data futura/);
+    const d = await prova('1', `${N}-05-01`);
+    assert.deepStrictEqual([d.r.salvato[0].previsionale, d.r.salvato[0].data], [true, `${N}-05-01`]);
+  });
+  it('matita su un versamento effettivo: resta effettivo, nessuna domanda sulla data', async () => {
+    const eff = { ...rata, previsionale: false, data: `${Y}-01-01` }, { app, r } = mk({ entrate: [eff] });
+    const campi = { 'm-previsionale': { value: '0' }, 'm-condo-s': { value: '101' }, 'm-importo-s': { value: '410' }, 'm-data-s': { value: eff.data } };
+    app.document.getElementById = (id) => campi[id] || null;
+    await app.salvaSchedaEntrata({ data: eff });
+    assert.deepStrictEqual([r.date.length, r.salvato[0].previsionale, r.salvato[0].importo, r.salvato[0].condominoId], [0, false, '410', 101]);
+  });
+
+  const o = (id, data, titolo, cons, prev = '') => ({ id, data, titolo, categoria: 'pulizie', tipoSpesa: 'ordinaria', preventivo: prev, consuntivo: cons, split: [], edificioId: 1 });
+  const STORICO = [o(1, `${Y}-03-10`, 'Pulizie', '600'), o(2, `${Y}-09-10`, 'Pulizie', '800')];
+  it('preventivo: poche spese piccole non chiudono una categoria; con importi paragonabili sì', () => {
+    const { app } = mk({ page: 'preventivo', spese: [...STORICO, o(3, `${N}-01-10`, 'Lampadine', '', '20'), o(4, `${N}-01-20`, 'Serratura', '', '30')] });
+    const b = app.bozzaPrevVuota(N); let c = app.componiPreventivo(N, b), r = c.righe[0];
+    assert.deepStrictEqual([r.completa, r.importo, r.daCreare, c.totale], [false, 1400, 1350, 1400]);
+    assert.ok(r.avvisi.some((a) => a.includes('2 spese')) && app.tabellaPreventivo('ordinaria', c).includes('data-pv="importo"'));
+    app.scegliVoce(b, r.k, { importo: 50 }); c = app.componiPreventivo(N, b);
+    assert.deepStrictEqual([c.spese.length, c.totale], [0, 50], 'se bastano quelle, non si crea altro');
+    const { app: app2 } = mk({ page: 'preventivo', spese: [...STORICO, o(3, `${N}-01-10`, 'Pulizie', '', '500'), o(4, `${N}-06-10`, 'Pulizie', '', '500')] });
+    assert.strictEqual(app2.componiPreventivo(N, app2.bozzaPrevVuota(N)).righe[0].completa, true);
+  });
+  // Conferma con un server finto: `letture` sono gli elenchi restituiti, in ordine.
+  const conferma = async (letture) => {
+    const { app, r } = mk({ page: 'preventivo', spese: STORICO });
+    const avvisi = []; let n = 0, domande = 0;
+    app._fb = app.window._fb = { db: {}, collection: () => 0, where: () => 0, query: () => 0, getDocsFromServer: async () => { const l = letture[Math.min(n++, letture.length - 1)]; if (!l) throw new Error('offline'); return { docs: l.map((x) => ({ id: String(x.id), data: () => x })) }; } };
+    app.avvisa = (t) => avvisi.push(t); app.chiedi = async () => { domande++; return true; }; app.salvaBozzaPrev = async () => true; app.render = () => {};
+    const c = app.componiPreventivo(N, app.bozzaPrevVuota(N));
+    await app.confermaPreventivo(async () => c);
+    return { r, avvisi, domande, letture: n, nuove: (r.salvato || []).slice(STORICO.length) };
+  };
+  it('conferma: se un altro crea le spese mentre la finestra è aperta, o cade la linea, non si crea nulla', async () => {
+    const altro = await conferma([[], [{ id: 77, data: `${N}-03-10` }]]);
+    assert.strictEqual(altro.domande, 1); assert.strictEqual(altro.r.salvato, null); assert.match(altro.avvisi[0], /inserita un'altra spesa/);
+    const linea = await conferma([[], null]);
+    assert.strictEqual(linea.r.salvato, null); assert.match(linea.avvisi[0], /non creo nulla/);
+    const subito = await conferma([null]);
+    assert.strictEqual(subito.domande, 0); assert.strictEqual(subito.r.salvato, null);
+  });
+  it('conferma: numeri uguali da due dispositivi, interi e diversi fra loro; dopo una cancellazione si passa al successivo', async () => {
+    const a = (await conferma([[]])).nuove.map((s) => s.id), b = (await conferma([[]])).nuove.map((s) => s.id);
+    assert.strictEqual(a.length, 2); assert.strictEqual(a.join(), b.join()); assert.strictEqual(new Set(a).size, 2);
+    assert.ok(a.every((x) => Number.isSafeInteger(x) && x > 0));
+    const c = (await conferma([[{ id: a[0], _deleted: true }]])).nuove.map((s) => s.id);
+    assert.ok(!c.includes(a[0]) && c[1] === a[1]);
+    const { app } = mk(), molte = Array.from({ length: 390 }, (_, i) => ({ edificioId: 1, preventivoVoce: 'o|c' + (i % 30) + '|*', data: `${N}-${String(i % 12 + 1).padStart(2, '0')}-15` }));
+    assert.strictEqual(new Set(app.numeraSpesePreventivo(N, molte, new Set()).map((s) => s.id)).size, 390, 'anche con voce e data uguali');
+  });
+});
+
 // Consolidato QA-CONS-022 (ADV-FUNC-009): un rappresentante per appartamento nei millesimi; "Riattiva" non per chi è uscito con un subentro
 describe('UNIT — QA-CONS-022: appartamento con più condomini e Riattiva dopo un subentro', () => {
   const Y = new Date().getFullYear();

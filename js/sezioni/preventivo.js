@@ -145,8 +145,11 @@ function componiPreventivo(anno, b) {
     const g = gia.get(r.k) || (r.manuale ? [...gia.values()].find(x => x.titoli.has(chiaveVoce({ tipoSpesa: r.tipo, categoria: r.categoria, titolo: r.titolo }))) : null);
     if (g) gia.delete(g.k);
     r.gia = g ? g.totale : 0;
-    // Completa: creata da una conferma, oppure inserita per tutte le volte dell'anno di partenza.
-    r.completa = !!g && (g.confermata || r.manuale || g.volte >= r.volte);
+    // Completa: creata da una conferma, oppure inserita per tutte le volte dell'anno di partenza e per un importo
+    // paragonabile. Due spesucce (lampadine, serratura) non bastano a chiudere una categoria da 1.400 €.
+    const poco = !!g && !g.confermata && !r.manuale && g.volte >= r.volte && g.totale < r.base / 2;
+    r.completa = !!g && (g.confermata || r.manuale || g.volte >= r.volte) && !poco;
+    if (poco && r.importo > g.totale) r.avvisi.push(`Per il ${anno} ci sono già ${g.volte} ${g.volte === 1 ? 'spesa' : 'spese'}, ma per soli ${fmt(g.totale)} contro ${fmt(r.base)} del ${base}: controlla l'importo. Se bastano quelle, scrivi ${fmtN(g.totale)}`);
     if (r.completa || (r.gia && !r.inclusa)) r.importo = r.gia; // voce esclusa ma in parte già in Spese: resta solo quella parte
     else if (r.gia) r.importo = Math.max(r.importo, r.gia);
     if (r.gia) r.inclusa = true;
@@ -541,22 +544,50 @@ function bindAzioniPreventivo() {
 }
 
 // Spese dell'anno presenti sul server ma non in questa pagina, aperta prima che un'altra persona (o un
-// altro dispositivo) le inserisse: confermare senza conoscerle le creerebbe due volte.
-async function speseSconosciute(anno) {
-  const { db, collection, getDocs, query, where } = window._fb;
-  const snap = await getDocs(query(collection(db, 'buildings', String(state.edificioAttivo), 'expenses'), where('data', '>=', anno + '-01-01'), where('data', '<=', anno + '-12-31')));
+// altro dispositivo) le inserisse: confermare senza conoscerle le creerebbe due volte. La lettura è forzata
+// dal server: senza linea fallisce, invece di rispondere con la copia in memoria.
+// `usati`: tutti i numeri già presi, comprese le spese cancellate (il documento resta).
+async function speseSulServer(anno) {
+  const { db, collection, getDocsFromServer, query, where } = window._fb;
+  const snap = await getDocsFromServer(query(collection(db, 'buildings', String(state.edificioAttivo), 'expenses'), where('data', '>=', anno + '-01-01'), where('data', '<=', anno + '-12-31')));
   const note = new Set(state.spese.map(s => String(s.id)));
-  return snap.docs.filter(d => d.data()._deleted !== true && !note.has(String(d.id))).length;
+  return { nuove: snap.docs.filter(d => d.data()._deleted !== true && !note.has(String(d.id))).length,
+    usati: new Set([...note, ...snap.docs.map(d => String(d.id))]) };
+}
+
+// Numero di una spesa del preventivo, ricavato da condominio, anno, voce e data: due conferme partite nello
+// stesso istante chiedono gli stessi numeri e il server ne accetta una sola. Se il numero è già preso (spesa
+// cancellata e poi riproposta) si passa al successivo. Resta un intero, come newId().
+function numeroSpesaPreventivo(testo) {
+  let a = 0x811c9dc5, b = 0x1b873593;
+  for (let i = 0; i < testo.length; i++) { const c = testo.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995); b ^= b >>> 13; }
+  return (a >>> 0) * 131072 + ((b >>> 0) >>> 15) + 1;
+}
+function numeraSpesePreventivo(anno, spese, usati) {
+  const presi = new Set(usati), volte = new Map();
+  return spese.map(s => {
+    const base = [s.edificioId, anno, s.preventivoVoce, s.data].join('|');
+    let n = volte.get(base) || 0, id;
+    do { id = numeroSpesaPreventivo(base + '|' + n++); } while (presi.has(String(id)));
+    volte.set(base, n); presi.add(String(id));
+    return { ...s, id };
+  });
 }
 
 // Le spese previste nascono qui, tutte insieme o nessuna.
 async function confermaPreventivo(pronto) {
   const c = await pronto(false);
   if (!c) return;
-  try {
-    const n = await speseSconosciute(c.anno);
-    if (n) { avvisa(`⚠️ Nel frattempo sono state inserite altre ${n} spese del ${c.anno} da un altro dispositivo o da un'altra persona. La bozza è salvata: ricarica la pagina, ricontrolla e poi conferma.`); return; }
-  } catch (e) { avvisa('⚠️ Non riesco a controllare le spese già presenti, quindi non creo nulla. Riprova: ' + (e.message || e)); return; }
+  // Restituisce i numeri già presi, oppure null (motivo a schermo) se non si può procedere.
+  const controlla = async () => {
+    try {
+      const { nuove: n, usati } = await speseSulServer(c.anno);
+      if (!n) return usati;
+      avvisa(`⚠️ Nel frattempo ${n === 1 ? 'è stata inserita un\'altra spesa' : 'sono state inserite altre ' + n + ' spese'} del ${c.anno} da un altro dispositivo o da un'altra persona. La bozza è salvata: ricarica la pagina, ricontrolla e poi conferma.`);
+    } catch (e) { avvisa('⚠️ Non riesco a controllare le spese già presenti, quindi non creo nulla. Controlla la connessione e riprova: ' + (e.message || e)); }
+    return null;
+  };
+  if (!await controlla()) return;
   if (!c.spese.length) { avvisa('Non c\'è niente da creare: le voci di questo preventivo sono già nella pagina Spese.'); return; }
   if (c.spese.length > PREV_MAX_SPESE) { avvisa(`⚠️ Sono ${c.spese.length} spese, più di quante se ne possano creare insieme (${PREV_MAX_SPESE}). Scegli per qualche voce una cadenza più larga, ad esempio "Ogni 3 mesi".`); return; }
   const tot = cent2(c.spese.reduce((a, s) => a + importoNum(s.preventivo), 0));
@@ -566,7 +597,10 @@ async function confermaPreventivo(pronto) {
     + (senza ? '\n\nPer le straordinarie già deliberate, collega poi la delibera dalla scheda della spesa.' : '')
     + (altri ? `\n\n${altri} spese hanno una ripartizione da ricontrollare per un cambio di condomino.` : ''),
   { titolo: `Confermi il preventivo ${c.anno}?`, conferma: 'Crea le spese', pericolo: false })) return;
-  const spese = [...state.spese, ...c.spese];
+  // Mentre la finestra era aperta qualcun altro può aver confermato: si ricontrolla prima di creare.
+  const usati = await controlla();
+  if (!usati) return;
+  const spese = [...state.spese, ...numeraSpesePreventivo(c.anno, c.spese, usati)];
   const esito = save('cm_spese', spese);
   setState({ spese });
   if (!await esito) return; // il motivo del rifiuto è già a schermo e lo stato è tornato com'era

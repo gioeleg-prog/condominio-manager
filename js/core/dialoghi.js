@@ -5,6 +5,7 @@
 //   avvisa(testo)            messaggio in basso che sparisce da solo (non blocca)
 //   await chiedi(testo, opz) true se si conferma, false se si annulla
 //   await chiediTesto(testo, opz) il testo scritto, oppure null
+//   await chiediData(testo, opz)  la data scelta (AAAA-MM-GG), oppure null
 // Script classico: condivide le variabili globali con gli altri file di js/ (ordine in index.html).
 
 const _DLG_PERICOLO = /elimin|cancell|svuot|rimuov|sovrascriv|reset/i;
@@ -31,7 +32,8 @@ function _apriDialogo({ titolo, testo, conferma = 'Conferma', annulla = 'Annulla
         <div class="dialogo-testa"><span class="dialogo-icona dialogo-${tipo}">${ico(tipo === 'ok' ? 'ok' : tipo === 'errore' ? 'errore' : tipo === 'attenzione' ? 'attenzione' : 'info')}</span>
           <h2 id="dlg-titolo">${esc(titolo)}</h2></div>
         <p id="dlg-testo" class="dialogo-testo">${esc(_togliEmoji(testo))}</p>
-        ${campo ? `<input id="dlg-campo" class="dialogo-campo" type="text" autocomplete="off" spellcheck="false" aria-label="${esc(campo.etichetta || 'Testo')}" placeholder="${esc(campo.segnaposto || '')}">` : ''}
+        ${campo?.tipo === 'date' ? `<label for="dlg-campo" class="dialogo-etichetta">${esc(campo.etichetta || 'Data')}</label><input id="dlg-campo" class="dialogo-campo" type="date" required value="${esc(campo.valore || '')}" ${campo.max ? `max="${esc(campo.max)}"` : ''}>`
+          : campo ? `<input id="dlg-campo" class="dialogo-campo" type="text" autocomplete="off" spellcheck="false" aria-label="${esc(campo.etichetta || 'Testo')}" placeholder="${esc(campo.segnaposto || '')}">` : ''}
         <div class="dialogo-piede">
           ${soloOk ? '' : `<button type="button" class="btn btn-secondary" data-dlg="no">${esc(annulla)}</button>`}
           <button type="submit" class="btn ${pericolo ? 'btn-pericolo' : 'btn-primary'}" data-dlg="si">${esc(soloOk ? 'Ho capito' : conferma)}</button>
@@ -73,6 +75,11 @@ function chiedi(testo, opz = {}) {
 function chiediTesto(testo, opz = {}) {
   return _apriDialogo({ titolo: opz.titolo || 'Conferma', testo, pericolo: opz.pericolo ?? true,
     conferma: opz.conferma || 'Conferma', campo: { etichetta: opz.etichetta, segnaposto: opz.segnaposto } });
+}
+
+function chiediData(testo, opz = {}) {
+  return _apriDialogo({ titolo: opz.titolo || 'Che data?', testo, conferma: opz.conferma || 'Conferma',
+    campo: { tipo: 'date', etichetta: opz.etichetta, valore: opz.valore, max: opz.max } });
 }
 
 // Doppio clic su un pulsante che salva: fn parte una volta sola finché non ha
