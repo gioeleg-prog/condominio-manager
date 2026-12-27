@@ -21,7 +21,7 @@ const GUIDA = {
     fare: [
       ['Vedere un altro anno', 'Usa il menu dell\'anno in alto a destra.'],
       ['Leggere i valori di un grafico', 'Passa con il mouse o tocca un mese: compare il dettaglio con gli importi. Con la tastiera: Tab sul grafico, poi le frecce ← →. "Valori in tabella" sotto il grafico mostra tutti i numeri insieme.'],
-      ['Andare a una sezione', 'Tocca una voce del menu, oppure "Vedi tutti" sotto ogni riquadro.'],
+      ['Andare a una sezione', 'Tocca una voce del menu, oppure "Vedi tutti" sotto ogni riquadro. Dal telefono le sezioni principali sono nella barra in basso; tutte le altre si aprono con ☰ in alto a sinistra. Per chiudere il menu tocca la pagina accanto.'],
       ['Correggere i tuoi dati', '"👤" accanto al tuo nome in fondo alla barra laterale (dal telefono: tocca le tue iniziali in alto, poi "Il mio profilo"). Cambi tu nickname, cellulare e se ricevere email e WhatsApp; nome e cognome li vedi ma li cambia l\'amministratore. Per l\'email di accesso scrivi la nuova e la password: ti arriva un link di conferma, aprilo e rientra con la nuova email. Se le comunicazioni del condominio arrivano a un indirizzo diverso da quello di accesso, la scheda te lo segnala: per cambiarlo chiedi all\'amministratore. Nome, appartamento, date, ruolo e millesimi li corregge l\'amministratore. (Il Super Admin non ha una scheda da condomino.)'],
       ['Cercare qualcosa', 'Campo "🔍 Cerca nel sito" nella barra laterale (dal telefono 🔍 in alto): trova spese, versamenti, fornitori, avvisi e verbali.'],
       ['Modalità scura', 'Interruttore sole/luna accanto a "Guida", in cima a ogni pagina: spostalo per passare dal tema chiaro a quello scuro. Finché non lo tocchi, l\'app segue l\'impostazione del telefono o del computer.'],

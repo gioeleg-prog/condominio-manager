@@ -335,6 +335,8 @@ function bindApp() {
   // Chiudi sidebar cliccando sul contenuto principale su mobile
   const mainEl = document.querySelector('.main');
   if (mainEl) mainEl.addEventListener('click', e => {
+    // Il pulsante ☰ sta dentro .main: senza questa riga lo stesso tocco apriva e richiudeva il menu.
+    if (e.target.closest('#btn-hamburger')) return;
     if (state.sidebarOpen && window.innerWidth <= 768) setState({sidebarOpen:false});
   }, {once:false, capture:false});
   document.querySelectorAll('[data-tema-switch]').forEach(b => { b.onclick = interruttoreTema; });
