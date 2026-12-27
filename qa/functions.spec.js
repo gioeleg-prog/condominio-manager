@@ -57,6 +57,15 @@ const waitFor = async (fn, ms = 8000) => {
 const claimsOf = async (uid) => (await adminAuth().getUser(uid)).customClaims || {};
 const auditOf = async (recordId) => (await admin.collection('auditEvents').where('recordId', '==', String(recordId)).get()).docs.map((d) => d.data());
 
+// Ogni reset dei dati accoda decine di trigger: prima dei gruppi che li aspettano si lascia smaltire la coda
+// (il segno è una scheda di prova che arriva nel registro, e la sua voce è l'ultima).
+let _nCoda = 0;
+async function codaSmaltita() {
+  const id = 990000 + (++_nCoda);
+  await admin.doc('buildings/coda/suppliers/' + id).set({ id, nome: 'coda', _updatedBy: 'u-coda' });
+  assert.ok(await waitFor(async () => (await admin.collection('auditEvents').where('recordId', '==', String(id)).get()).size > 0, 240000), 'coda dei trigger non smaltita');
+}
+
 describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
   this.timeout(40000);
   beforeEach(async () => { await seed(); });
@@ -343,6 +352,7 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
   });
 
   describe('auditTrail — registro delle modifiche', () => {
+    before(async function () { this.timeout(250000); await codaSmaltita(); });
     it('AUD-01 creazione, modifica e cancellazione con autore e valori prima/dopo', async function () {
       this.timeout(90000);
       const ed = await as('editor1@qa.test');
@@ -433,6 +443,55 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       assert.ok(await denied(fs.getDocs(fs.query(reg, fs.where('buildingId', '==', '2')))));
       assert.ok(await denied(fs.addDoc(reg, { type: 'falso', buildingId: '1' })));
     });
+    it('AUD-09 scheda del condominio e configurazione: voce con autore e contenuto; il Super Admin è indicato come gestore', async () => {
+      const s = await as('superadmin@qa.test');
+      await fs.setDoc(fs.doc(s.db, 'buildings/1'), { indirizzo: 'Via Prova 9', _updatedBy: s.uid, _updatedAt: fs.serverTimestamp() }, { merge: true });
+      await fs.setDoc(fs.doc(s.db, 'appdata/cm_categorie'), { value: JSON.stringify([{ id: 'x', label: 'Prova' }]), _updatedBy: s.uid });
+      await fs.setDoc(fs.doc(s.db, 'buildings/1/expenses/9630'), signed(s, { id: 9630, titolo: 'Del gestore', consuntivo: '5', edificioId: 1 }));
+      const trova = (id, f) => waitFor(async () => (await auditOf(id)).find((e) => e.actorUid === s.uid && f(e)), 60000);
+      const [ed, conf, spesa] = await Promise.all([trova('1', (e) => e.collection === 'buildings'), trova('cm_categorie', () => true), trova(9630, () => true)]);
+      assert.ok(ed && conf && spesa, 'voce mancante');
+      assert.deepStrictEqual([ed.buildingId, ed.changes.indirizzo.to, ed.gestore, spesa.gestore], ['1', 'Via Prova 9', true, true]);
+      assert.deepStrictEqual([conf.buildingId, conf.collection, conf.gestore], [null, 'appdata', true]);
+      if (conf.type === 'record.updated') assert.ok(JSON.stringify(conf.changes.valore.to).includes('Prova'));
+      const a = await as('admin1@qa.test');
+      await fs.setDoc(fs.doc(a.db, 'buildings/1/expenses/9631'), signed(a, { id: 9631, titolo: 'Amm', consuntivo: '5', edificioId: 1 }));
+      assert.strictEqual((await waitFor(async () => (await auditOf(9631))[0], 30000)).gestore, undefined);
+    });
+    it('AUD-10 conTentativi: riprova un intoppo passeggero, non nasconde un errore che resta', async () => {
+      const { conTentativi } = fnReq('./eventi');
+      let n = 0;
+      assert.strictEqual(await conTentativi(async () => { if (++n < 3) throw new Error('passeggero'); return 'ok'; }, [1, 1, 1]), 'ok');
+      n = 0;
+      await assert.rejects(conTentativi(async () => { n++; throw new Error('resta'); }, [1, 1]), /resta/);
+      assert.strictEqual(n, 3);
+    });
+    it('AUD-11 nomina e revoca di un amministratore: una email ciascuna al Super Admin, con chi l\'ha fatta', async () => {
+      const a = await as('admin1@qa.test');
+      const ref = fs.doc(a.db, 'buildings/1/members/103');
+      const avvisi = async () => (await admin.collection('serviceAlerts').get()).docs.map((d) => d.data()).filter((v) => v.tipo === 'ruolo' && v.stato === 'simulata');
+      const prev = (await fs.getDoc(ref)).data();
+      await fs.setDoc(ref, signed(a, { ...prev, isAdmin: true, canEdit: true }, prev));
+      const [su] = await waitFor(async () => { const l = await avvisi(); return l.length ? l : null; }, 40000) || [];
+      assert.ok(su, 'avviso di nomina mancante');
+      assert.match(su.oggetto, /nuovo amministratore/);
+      assert.deepStrictEqual(su.destinatari, ['superadmin@qa.test']);
+      const dopo = (await fs.getDoc(ref)).data();
+      await fs.setDoc(ref, signed(a, { ...dopo, nickname: 'Zeta' }, dopo)); // una modifica qualunque non avvisa
+      await fs.setDoc(ref, signed(a, { ...dopo, isAdmin: false, canEdit: false }, dopo));
+      const due = await waitFor(async () => { const l = await avvisi(); return l.length >= 2 ? l : null; }, 40000);
+      assert.ok(due?.some((v) => /revocato/.test(v.oggetto)), 'avviso di revoca mancante');
+      assert.strictEqual(due.length, 2);
+    });
+    it('AUD-12 avvisi sulle nomine: stessa consegna una sola email, non più di 20 in un giorno', async () => {
+      process.env.FUNCTIONS_EMULATOR = 'true';
+      const { avvisaRuolo, MAX_GIORNO } = fnReq('./avvisi-ruoli');
+      const v = (id) => avvisaRuolo({ id, buildingId: '1', persona: 'P', attore: 'A', nominato: true });
+      assert.strictEqual(await v('e1'), 'inviata');
+      assert.strictEqual(await v('e1'), 'già inviata');
+      await Promise.all(Array.from({ length: MAX_GIORNO }, (_, i) => admin.doc('serviceAlerts/ruolo_z' + i).set({ tipo: 'ruolo', stato: 'simulata', creatoIl: new Date() })));
+      assert.strictEqual(await v('e2'), 'troppi');
+    });
     it('AUD-07 quote: solo le righe cambiate, intere anche con 60 condomini; riepilogo di importo e persona', async () => {
       const t = new Date();
       const split = Array.from({ length: 60 }, (_, i) => ({ id: 1700000000000 + i, perc: 1.66, locked: false }));
@@ -450,6 +509,7 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
   });
 
   describe('backup giornaliero e ripristino', () => {
+    before(async function () { this.timeout(250000); await codaSmaltita(); });
     const bucket = () => getStorage().bucket('demo-qa.appspot.com');
     it('BAK-01 backup, database svuotato, ripristino: dati identici e nessun falso evento di audit', async () => {
       const prima = (await admin.doc('buildings/1/expenses/1003').get()).data();
@@ -468,8 +528,8 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       assert.ok(await verify(admin), 'dopo il ripristino i dati non combaciano');
       assert.ok((await admin.doc('appdata/cm_config').get()).exists);
       await new Promise((r) => setTimeout(r, 4000));
-      const falsi = (await admin.collection('auditEvents').get()).docs.map((d) => d.data()).filter((e) => e.type === 'record.created');
-      assert.strictEqual(falsi.length, 0, 'il ripristino ha generato eventi di creazione');
+      const falsi = (await admin.collection('auditEvents').get()).docs.map((d) => d.data()).filter((e) => e.type === 'record.created').map((e) => e.collection + '/' + e.recordId);
+      assert.deepStrictEqual(falsi, [], 'il ripristino ha generato eventi di creazione');
     });
     it('BAK-02 tiene 30 giorni di copie e cancella le più vecchie', async () => {
       await bucket().file('backups/2020-01-01.json').save('{}');
@@ -969,6 +1029,7 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
 // è solo registrato in buildings/{b}/invii (simulata: true) con i destinatari.
 describe('INTEGRAZIONE — email ai condomini', function () {
   this.timeout(40000);
+  before(async function () { this.timeout(250000); await codaSmaltita(); });
   beforeEach(async () => { await seed(); });
   const invii = async (b = '1') => (await admin.collection(`buildings/${b}/invii`).get()).docs.map((d) => ({ id: d.id, ...d.data() }));
   // L'invio è registrato prima "in invio" e subito dopo con l'esito: si aspetta l'esito.
@@ -1085,6 +1146,7 @@ describe('INTEGRAZIONE — email ai condomini', function () {
     const fra3 = _test.dataTraGiorni(3), fra4 = _test.dataTraGiorni(4);
     const rata = (id, data, previsionale = true) => admin.doc(`buildings/1/payments/${id}`).set({ id, condominoId: 103, importo: '150', data, previsionale, edificioId: 1, _deleted: false });
     await Promise.all([rata(7001, fra3), rata(7002, fra4), rata(7003, fra3, false)]);
+    await admin.doc('buildings/1/payments/7004').set({ id: 7004, condominoId: 103, importo: '', data: fra3, previsionale: true, edificioId: 1, _deleted: false }); // senza importo
     assert.strictEqual(await _test.inviaPromemoriaRate(), 0, 'spenti di base');
     await admin.doc('buildings/1/impostazioni/email').set({ promemoriaAuto: true, giorniPreavviso: 3 });
     assert.strictEqual(await _test.inviaPromemoriaRate(), 1);
@@ -1092,6 +1154,26 @@ describe('INTEGRAZIONE — email ai condomini', function () {
     const v = (await invii()).filter((x) => x.tipo === 'promemoria-auto');
     assert.strictEqual(v.length, 1);
     assert.deepStrictEqual(emails(v[0]), ['member1@qa.test']);
+    // Rata aggiunta a meno di 3 giorni e invio non riuscito il giorno prima: si recuperano, il resto non riparte.
+    await rata(7005, _test.dataTraGiorni(1));
+    await admin.doc(`buildings/1/invii/auto_rata_7001_${fra3}`).update({ stato: 'errore', errore: 'x' });
+    assert.strictEqual(await _test.inviaPromemoriaRate(), 2);
+    assert.strictEqual(await _test.inviaPromemoriaRate(), 0);
+    const dopo = (await admin.doc(`buildings/1/invii/auto_rata_7001_${fra3}`).get()).data();
+    assert.deepStrictEqual([dopo.stato, dopo.tentativi, dopo.errore], ['simulata', 2, undefined]);
+  });
+  it('promemoria riuscito in parte: si riprende solo per chi non l\'ha ricevuto, e non all\'infinito', async () => {
+    process.env.FUNCTIONS_EMULATOR = 'true';
+    const { _test } = require('module').createRequire(require('path').join(__dirname, '..', 'functions', 'package.json'))('./notifiche');
+    const m = (id) => ({ id, nome: id, email: id + '@qa.test', oggetto: 'o', html: '', testo: '' });
+    const manda = () => _test.inviaSingole('1', 'prova_parte', { messaggi: [m('a'), m('b')], oggetto: 'o', info: { tipo: 'scadenze' }, orario: false, riprendi: true });
+    const ref = admin.doc('buildings/1/invii/prova_parte');
+    assert.strictEqual((await manda()).inviati, 2);
+    assert.strictEqual((await manda()).saltata, true);
+    await ref.update({ stato: 'in parte', errori: [{ id: 'b', errore: 'x' }] });
+    assert.strictEqual((await manda()).inviati, 1);
+    await ref.update({ stato: 'errore', tentativi: 4 });
+    assert.strictEqual((await manda()).saltata, true);
   });
 
   it('scadenze: un solo messaggio al giorno, solo agli amministratori del condominio, solo nei giorni previsti', async () => {
@@ -1100,7 +1182,7 @@ describe('INTEGRAZIONE — email ai condomini', function () {
     const g = _test.dataTraGiorni;
     const s = (id, data, extra = {}) => admin.doc(`buildings/1/deadlines/${id}`).set({ id, titolo: 'Voce ' + id, data, promemoria: true, chiusa: false, edificioId: 1, _deleted: false, ...extra });
     // Nessuna di queste va ricordata oggi.
-    await Promise.all([s(8001, g(29)), s(8002, g(0)), s(8003, g(-2)), s(8004, g(7), { chiusa: true }), s(8005, g(7), { promemoria: false }), s(8006, g(7), { _deleted: true }), s(8007, 'domani')]);
+    await Promise.all([s(8001, g(31)), s(8002, g(20)), s(8004, g(7), { chiusa: true }), s(8005, g(7), { promemoria: false }), s(8006, g(7), { _deleted: true }), s(8007, 'domani')]);
     assert.strictEqual(await _test.inviaPromemoriaScadenze(), 0);
     assert.strictEqual((await invii()).filter((x) => x.tipo === 'scadenze').length, 0);
     await Promise.all([s(8010, g(30)), s(8011, g(7)), s(8012, g(-1)), s(8013, g(-8))]);
@@ -1110,6 +1192,28 @@ describe('INTEGRAZIONE — email ai condomini', function () {
     assert.strictEqual(v.length, 1);
     assert.deepStrictEqual(emails(v[0]), ['admin1@qa.test']);
     assert.match(v[0].oggetto, /^4 scadenze/);
+  });
+  it('scadenze: aggiunta all\'ultimo, giorno stesso, mattina saltata e invio non riuscito', async () => {
+    process.env.FUNCTIONS_EMULATOR = 'true';
+    const { _test } = require('module').createRequire(require('path').join(__dirname, '..', 'functions', 'package.json'))('./notifiche');
+    const s = (id, data) => admin.doc(`buildings/1/deadlines/${id}`).set({ id, titolo: 'Voce ' + id, data, promemoria: true, chiusa: false, edificioId: 1, _deleted: false });
+    const il = async (giorno) => { await _test.inviaPromemoriaScadenze(giorno); return (await admin.doc('buildings/1/invii/auto_scadenze_' + giorno).get()).data(); };
+    const quali = (v) => v?.promemoria?.map((x) => x.split('|')[0]).sort().join();
+    assert.deepStrictEqual(['2027-03-31', '2027-03-30', '2027-03-24', '2027-03-23', '2027-03-08', '2027-03-07', '2027-03-01', '2027-02-28', '2027-02-22', '2027-02-21'].map((d) => _test.promemoriaDovuto({ data: d }, '2027-02-28')),
+      [null, '30', '30', null, null, '7', '7', '0', 'r0', 'r0']);
+    await s(8101, '2027-03-05');
+    assert.strictEqual(quali(await il('2027-03-01')), '8101', 'aggiunta a 4 giorni: la mattina dopo');
+    assert.strictEqual(await il('2027-03-02'), undefined, 'già ricordata');
+    await s(8102, '2027-03-10');
+    const v3 = await il('2027-03-04'); // saltata la mattina del 3 (7 giorni prima)
+    assert.strictEqual(quali(v3), '8102');
+    await admin.doc('buildings/1/invii/auto_scadenze_2027-03-04').update({ stato: 'errore' });
+    const v5 = await il('2027-03-05');
+    assert.strictEqual(quali(v5), '8101,8102', 'il giorno stesso, più quella non riuscita ieri');
+    assert.strictEqual(quali(await il('2027-03-06')), '8101', 'scaduta da un giorno');
+    assert.strictEqual(await il('2027-03-07'), undefined);
+    await s(8101, '2027-03-09'); // data nuova: si ricomincia
+    assert.strictEqual(quali(await il('2027-03-08')), '8101');
   });
 });
 
@@ -1380,6 +1484,7 @@ describe('UNITÀ — copia del backup su Google Drive', function () {
 // Copia dei file (functions/drive-file.js): archivio vero dell'emulatore, Google Drive finto in memoria.
 describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function () {
   this.timeout(30000);
+  before(async function () { this.timeout(250000); await codaSmaltita(); });
   const crypto = require('crypto');
   const df = fnReq('./drive-file');
   const cred = JSON.stringify({ client_id: 'x', client_secret: 'y', refresh_token: 'z' });
@@ -1429,6 +1534,50 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
     await f.delete();
     assert.strictEqual((await df.ripristinaFile(cred, bucket(), { conferma: true })).ripristinati, 1);
     assert.strictEqual((await f.getMetadata())[0].metadata?.condiviso, undefined);
+  });
+  it('file sostituito: non rimette una versione a caso, le elenca e ripristina quella scelta; una presente si può solo scaricare', async () => {
+    await metti('1_a.pdf', 'prima versione'); await copia();
+    await metti('1_a.pdf', 'seconda versione'); await copia();
+    const ids = Object.fromEntries([...drive.values()].map((f) => [f.dati.toString(), f.id]));
+    const s = await df.ripristinaFile(cred, bucket());
+    assert.deepStrictEqual([s.mancanti.length, s.sostituiti.length, s.sostituiti[0].versioni.length], [0, 1, 2]);
+    await assert.rejects(df.ripristinaFile(cred, bucket(), { conferma: true, versione: ids['prima versione'] }), /non si sovrascrive/);
+    assert.strictEqual((await df.ripristinaFile(cred, bucket(), { versione: ids['prima versione'], scarica: true })).dati.toString(), 'prima versione');
+    assert.strictEqual(await leggi('1_a.pdf'), 'seconda versione');
+    await metti('2_b.pdf', 'altro'); await bucket().file(P + '1_a.pdf').delete(); await copia();
+    const r = await df.ripristinaFile(cred, bucket(), { conferma: true });
+    assert.deepStrictEqual([r.ripristinati, r.daScegliere.length], [0, 1], 'più versioni: si ferma');
+    await df.ripristinaFile(cred, bucket(), { conferma: true, versione: ids['prima versione'] });
+    assert.strictEqual(await leggi('1_a.pdf'), 'prima versione');
+    await assert.rejects(df.ripristinaFile(cred, bucket(), { versione: 'inventata' }), /non trovata/);
+  });
+  it('documenti: il file segue la scheda, anche dopo un segno sbagliato, una scheda cancellata o un file non più citato', async function () {
+    this.timeout(130000);
+    const { allineaFile, allineaTutti } = fnReq('./documenti');
+    const via = (n) => 'buildings/1/documenti/' + n;
+    const file = (n) => bucket().file(via(n));
+    const segno = async (n) => (await file(n).getMetadata())[0].metadata?.condiviso;
+    for (const n of ['a', 'b', 'c']) await file(n).save('x', { resumable: false, metadata: { metadata: { condiviso: 'no', altro: 'resta' } } });
+    await file('fuori').save('x', { resumable: false });
+    const ref = admin.doc('buildings/1/documents/77');
+    const scheda = (x) => ({ id: 77, titolo: 'T', riservato: false, _deleted: false, _updatedBy: 'u-admin1', allegati: [{ storagePath: via('a') }, { storagePath: via('b') }, { storagePath: 'buildings/2/documenti/x' }], ...x });
+    await ref.set(scheda());
+    // Lo fa il trigger, da solo.
+    assert.ok(await waitFor(async () => (await segno('a')) === 'si' && (await segno('b')) === 'si', 40000), 'il trigger non apre i file');
+    assert.strictEqual((await file('a').getMetadata())[0].metadata.altro, 'resta');
+    await ref.set(scheda({ allegati: [{ storagePath: via('a') }] }));
+    assert.ok(await waitFor(async () => (await segno('b')) === 'no', 40000), 'file non più citato rimasto aperto');
+    await ref.set(scheda({ riservato: true }));
+    assert.ok(await waitFor(async () => (await segno('a')) === 'no', 40000), 'file rimasto aperto su una scheda riservata');
+    // Rete notturna: un segno rimasto sbagliato torna a posto; un file mancante non è un errore.
+    await file('a').setMetadata({ metadata: { condiviso: 'si' } });
+    await file('b').delete();
+    assert.strictEqual((await allineaTutti(admin, bucket())).errori, 0);
+    assert.strictEqual(await segno('a'), 'no');
+    await file('a').setMetadata({ metadata: { condiviso: 'si' } });
+    await ref.set(scheda({ _deleted: true }));
+    await allineaFile(bucket(), ref);
+    assert.strictEqual(await segno('a'), 'no');
   });
   const nomi = () => [...drive.values()].map((f) => f.name).sort();
 
@@ -1487,6 +1636,8 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
     const stato = async () => (await admin.doc('appSettings/fileBackupStatus').get()).data();
     await df.copiaFileNotturna(admin, async () => { assert.strictEqual((await stato()).error, df.FILE_NON_CONCLUSA); throw new Error('HTTP 401 invalid_grant'); });
     assert.deepStrictEqual([(await stato()).ok, (await stato()).error], [false, 'HTTP 401 invalid_grant']);
+    const notti = async (esito) => { await df.copiaFileNotturna(admin, async () => esito); return (await stato()).nottiIncomplete; };
+    assert.deepStrictEqual([await notti({ ok: true, rimasti: 0 }), await notti({ ok: true, rimasti: 9 }), await notti({ ok: true, rimasti: 5 }), await notti({ ok: true, rimasti: 0 })], [0, 1, 2, 0]);
     guasto = () => { throw new Error('chiamata non prevista'); };
     assert.strictEqual((await df.copiaFileSuDrive('non-configurato', bucket())).configurata, false);
   });
@@ -1516,7 +1667,8 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
     assert.strictEqual(await con({ ok: false, configurata: false }), 'Copia dei file su Google Drive non attiva');
     assert.strictEqual(await con({ segnati: 20 }), 'Copia dei file da controllare');
     assert.strictEqual(await con({ liberoMB: 500 }), 'Copia dei file da controllare');
-    assert.strictEqual(await con({ rimasti: 5 }), null);
+    assert.strictEqual(await con({ rimasti: 5, nottiIncomplete: 2 }), null);
+    assert.strictEqual(await con({ rimasti: 5, nottiIncomplete: 3 }), 'Copia dei file da controllare');
   });
 });
 
@@ -1765,6 +1917,11 @@ describe('INTEGRAZIONE — controllo settimanale della tecnologia', function () 
     assert.ok(!JSON.stringify([s, a[0]]).includes('dettaglio'));
     assert.strictEqual((await t.eseguiControlloTecnologia(rotto)).email, 'già inviata oggi');
   });
+  it('fonti lentissime: si ferma al tempo massimo e l\'email parte lo stesso', async () => {
+    const inizio = Date.now();
+    const r = await t.eseguiControlloTecnologia({ prendi: () => new Promise(() => {}), limiteMs: 500 });
+    assert.ok(Date.now() - inizio < 15000 && r.email === 'simulata' && r.nonVerificati > 0);
+  });
   it('controllo delle 7:30: segnala il resoconto saltato o non inviato, non quello mai partito', async () => {
     const d = admin.doc('appSettings/controlloTecnologia'), ora = Date.now(), G = 86400000;
     await d.delete();
@@ -1775,5 +1932,9 @@ describe('INTEGRAZIONE — controllo settimanale della tecnologia', function () 
     assert.match((await c.controllaTecnologia(ora)).titolo, /non eseguito/);
     await d.set({ at: new Date(ora), email: 'errore', errore: 'Invalid login' });
     assert.match((await c.controllaTecnologia(ora)).titolo, /non inviato/);
+    await d.set({ at: new Date(ora - 5 * 3600000), email: 'non conclusa' });
+    assert.match((await c.controllaTecnologia(ora)).titolo, /non concluso/);
+    await d.set({ at: new Date(ora - 60000), email: 'non conclusa' });
+    assert.strictEqual(await c.controllaTecnologia(ora), null, 'ancora in corso');
   });
 });

@@ -226,6 +226,20 @@ function renderModalScadenzaFatta(d) {
   </div>`;
 }
 
+// Elimina una scadenza e i suoi file. La conferma la chiede chi chiama.
+async function eliminaScadenza(s) {
+  const scadenze = state.scadenze.filter(x => x.id !== s.id);
+  const esito = save('cm_scadenze', scadenze);
+  setState({ scadenze });
+  // Prima il record, poi i file: con un salvataggio rifiutato la scadenza torna, e i suoi file ci sono ancora.
+  if (await esito === false) return;
+  for (const a of (s.allegati || [])) {
+    if (!a.storagePath || allegatoRiferito(a.storagePath)) continue;
+    try { const { storage, ref, deleteObject } = window._fb; await deleteObject(ref(storage, a.storagePath)); }
+    catch (err) { console.warn('deleteObject (scadenza):', err.message); }
+  }
+}
+
 // Pulsanti della scheda Scadenze. Chiamata da bindPageActions() (azioni.js).
 function bindAzioniScadenze() {
   const trova = id => state.scadenze.find(s => String(s.id) === String(id));
@@ -250,16 +264,7 @@ function bindAzioniScadenze() {
     const s = trova(btn.dataset.delScadenza);
     if (!s) return;
     if (!await chiedi(`Eliminare la scadenza "${s.titolo}"? Verranno eliminati anche lo storico e gli eventuali allegati.`)) return;
-    const scadenze = state.scadenze.filter(x => x.id !== s.id);
-    const esito = save('cm_scadenze', scadenze);
-    setState({ scadenze });
-    // Prima il record, poi i file: con un salvataggio rifiutato la scadenza torna, e i suoi file ci sono ancora.
-    if (await esito === false) return;
-    for (const a of (s.allegati || [])) {
-      if (!a.storagePath || allegatoRiferito(a.storagePath)) continue;
-      try { const { storage, ref, deleteObject } = window._fb; await deleteObject(ref(storage, a.storagePath)); }
-      catch (err) { console.warn('deleteObject (scadenza):', err.message); }
-    }
+    await eliminaScadenza(s);
   }; });
 }
 

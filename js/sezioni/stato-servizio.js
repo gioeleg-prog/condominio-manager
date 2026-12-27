@@ -110,7 +110,7 @@ function opsWho(uid) {
 }
 
 const OPS_COLL = { expenses: 'Spesa', payments: 'Versamento', suppliers: 'Fornitore', members: 'Condomino', contatti: 'Contatti del condomino',
-  notices: 'Avviso', minutes: 'Verbale', works: 'Lavoro', resolutions: 'Delibera', deadlines: 'Scadenza', documents: 'Documento', impostazioni: 'Impostazioni' };
+  notices: 'Avviso', minutes: 'Verbale', works: 'Lavoro', resolutions: 'Delibera', deadlines: 'Scadenza', documents: 'Documento', impostazioni: 'Impostazioni', buildings: 'Scheda del condominio', appdata: 'Configurazione' };
 
 const OPS_TYPE = { 'record.created': 'Creato', 'record.updated': 'Modificato', 'record.deleted': 'Cancellato',
   'record.restored': 'Ripristinato', 'record.purged': 'Eliminato definitivamente', 'role.assigned': 'Ruolo assegnato',
@@ -143,7 +143,7 @@ function opsFileHtml(f) {
   if (!f.ok) return riga('danger', `⚠️ Copia dei file allegati NON riuscita (${esc(opsWhen(f.at))}): ${f.errori ? q(f.errori, 'operazione non riuscita', 'operazioni non riuscite') + ', ' + q(f.copiati, 'file copiato', 'file copiati') + '. ' : ''}${esc(f.error)}`);
   return riga('success', `✅ Copia dei file allegati: <strong>${esc(opsWhen(f.at))}</strong> — ${q(f.totale, 'file nell\'app', 'file nell\'app')} (${esc(f.totaleMB)} MB), ${q(f.copiati, 'nuovo copiato', 'nuovi copiati')}, nella cartella "File Condominio" di notifichecondominio@.`
       + (f.inAttesa ? ` Di ${q(f.inAttesa, 'file cancellato', 'file cancellati')} dall'app la copia resta 90 giorni.` : '') + (f.liberoMB != null ? ` Spazio libero sul Drive: ${esc((f.liberoMB / 1024).toLocaleString('it-IT', { maximumFractionDigits: 1 }))} GB.` : ''))
-    + (f.rimasti ? riga('warning', `⏳ ${q(f.rimasti, 'file ancora da copiare', 'file ancora da copiare')}: continua la prossima notte.`) : '');
+    + (f.rimasti ? riga('warning', `⏳ ${q(f.rimasti, 'file ancora da copiare', 'file ancora da copiare')}: continua la prossima notte${f.nottiIncomplete > 1 ? ` (non finisce da ${esc(f.nottiIncomplete)} notti)` : ''}.`) : '');
 }
 
 function renderOpsSection() {
@@ -163,7 +163,7 @@ function renderOpsSection() {
   const a = ops.avvisi;
   const EMAIL_AVVISI = { 'inviata': 'email inviata', 'simulata': 'email simulata (ambiente di prova)', 'già inviata oggi': 'email già inviata oggi', 'già in invio': 'email in invio da un altro controllo',
     'nessun destinatario': 'nessun indirizzo a cui scrivere', 'errore': 'email NON partita' };
-  const avvisiHtml = `<p class="hint">Ogni mattina alle 7:30 un controllo verifica il backup notturno, la copia dei file, gli errori dell'app e le email ai condomini non partite. Se trova un problema ti scrive, al massimo una volta al giorno. Ogni domenica alle 16:00 ricevi anche il controllo di librerie e patch di sicurezza.</p>`
+  const avvisiHtml = `<p class="hint">Ogni mattina alle 7:30 un controllo verifica il backup notturno, la copia dei file, gli errori dell'app e le email ai condomini non partite. Se trova un problema ti scrive, al massimo una volta al giorno. Ricevi un'email anche quando qualcuno diventa amministratore di un condominio o smette di esserlo. Ogni domenica alle 16:00 ricevi anche il controllo di librerie e patch di sicurezza.</p>`
     + (a === undefined ? '' : a === null ? `<div class="alert alert-warning" style="font-size:13px">Nessun controllo eseguito finora (il primo parte domattina alle 7:30).</div>`
     : a.ok ? `<div class="alert alert-success" style="font-size:13px">✅ Ultimo controllo${a.prova ? ' (prova)' : ''}: <strong>${esc(opsWhen(a.at))}</strong> — nessun problema${EMAIL_AVVISI[a.email] ? ', ' + esc(EMAIL_AVVISI[a.email]) : ''}.</div>`
     : `<div class="alert alert-${a.email === 'errore' ? 'danger' : 'warning'}" style="font-size:13px">⚠️ Ultimo controllo${a.prova ? ' (prova)' : ''}: <strong>${esc(opsWhen(a.at))}</strong> — ${esc((a.problemi || []).join('; '))}${EMAIL_AVVISI[a.email] ? ' · ' + esc(EMAIL_AVVISI[a.email]) : ''}.</div>`);
@@ -189,9 +189,10 @@ function renderOpsSection() {
             : e.type === 'role.nominated' ? `«${esc(opsVal(e.titolo))}» nominato ${esc(OPS_RUOLO[e.role] || e.role)} da ${esc(opsWho(e.actorUid))}`
             : e.type === 'role.reduced' || e.type === 'role.revoked' ? `${esc(opsWho(e.targetUid))}: da ${esc(OPS_RUOLO[e.previousRole] || e.previousRole)} a ${e.role ? esc(OPS_RUOLO[e.role] || e.role) : 'nessun accesso'}`
             : e.type === 'backup.restored' ? `${esc(e.docs)} documenti da ${esc(e.file)}`
+            : e.collection === 'appdata' ? `Configurazione «${esc(REG_CONFIG[e.recordId] || e.recordId)}»`
             : `${esc(OPS_COLL[e.collection] || e.collection || '')} ${e.titolo ? '«' + esc(opsVal(e.titolo)) + '»' : ''}`;
           return `<tr><td style="white-space:nowrap">${esc(opsWhen(e.at))}</td><td>${edNome(e.buildingId)}</td>
-            <td>${esc(OPS_TYPE[e.type] || e.type)}</td><td>${cosa}</td><td>${esc(opsWho(e.actorUid))}</td>
+            <td>${esc(OPS_TYPE[e.type] || e.type)}</td><td>${cosa}</td><td>${esc(e.gestore ? 'Super Admin' : opsWho(e.actorUid))}</td>
             <td style="font-size:12px">${changes || '—'}</td></tr>`;
         }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--text2)">Nessuna operazione.</td></tr>'}</tbody>
       </table></div>`;

@@ -144,8 +144,6 @@ window.importaDati = function(file) {
         if (cfg.stateProp) state[cfg.stateProp] = d[key];
         return save(key, d[key], { aBlocchi: true });
       }));
-      // Le schede dei documenti sono tornate a com'erano nel backup: anche i loro file.
-      if (Array.isArray(d.cm_documenti)) esiti.push(await allineaFileDocumenti(state.documenti));
       setState({page:'dashboard'});
       if (esiti.every(ok => ok !== false)) avvisa('✅ Dati ripristinati con successo!');
       else avvisa('⚠️ Ripristino INCOMPLETO: una o più sezioni non sono state salvate e altre possono essere state scritte in parte. Ricarica la pagina e ripeti l’importazione del backup.');

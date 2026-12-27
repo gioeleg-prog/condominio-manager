@@ -4823,6 +4823,29 @@ describe('UNIT — registro modifiche dell\'amministratore', () => {
     assert.deepStrictEqual(['u-bruno', 'u-super', 'sistema', 'permessiUsciti', null, 'abcdefghi'].map((u) => app.regChi(u)),
       ['Bruno <b>', 'Gestore del servizio', 'Sistema (automatico)', 'Sistema (automatico)', 'Autore non registrato', 'Utente non più in elenco (abcdef…)']);
   });
+  it('gestore del servizio segnato dal server, cancellazione tecnica, scheda del condominio e configurazione', () => {
+    const app = mk();
+    assert.strictEqual(app.regAutore(ev(1, { actorUid: 'u-ignoto', gestore: true })), 'Gestore del servizio');
+    assert.strictEqual(app.regAutore(ev(1, { type: 'record.purged', actorUid: null })), 'Fuori dall\'app (intervento tecnico)');
+    assert.strictEqual(app.regAutore(ev(1)), 'Anna');
+    assert.strictEqual(app.regFrase(ev(1, { collection: 'buildings', titolo: 'E' })), 'ha modificato la scheda del condominio «E»');
+    assert.strictEqual(app.regFrase(ev(1, { collection: 'appdata', recordId: 'cm_categorie', titolo: null })), 'ha modificato la configurazione «Categorie di spesa»');
+    app.renderRegistro(); // imposta la chiave
+    Object.assign(app.__get('_reg'), { voci: [ev(1, { actorUid: 'u-ignoto', gestore: true })], finito: true });
+    const h = app.renderRegistro();
+    assert.ok(h.includes('<strong>Gestore del servizio</strong>') && h.includes('<option value="u-ignoto" >Gestore del servizio</option>') && !h.includes('non più in elenco'));
+  });
+  it('valori lunghi: si vede il punto che cambia; tabelle millesimali riga per riga', () => {
+    const app = mk();
+    const lungo = 'parola '.repeat(40);
+    const riga = (changes, extra) => Array.from(app.regDettagli(ev(1, { changes, ...extra })), (r) => r.testo != null ? r.campo + ': ' + r.testo : r.campo + ': ' + r.da + ' → ' + r.a);
+    const [r] = riga({ note: { from: lungo + 'vecchio', to: lungo + 'nuovo' } });
+    assert.ok(r.includes('vecchio → ') && r.endsWith('nuovo'), r);
+    const tab = (v, altre = []) => [{ id: 'generale', nome: 'Generale', valori: { 'int. 1': 500, 'int. 2': v } }, ...altre];
+    assert.deepStrictEqual(riga({ tabelle: { from: tab(400), to: tab(410, [{ id: 't2', nome: 'Scale', valori: {} }]) } }, { collection: 'impostazioni', recordId: 'millesimi' }),
+      ['Tabelle › Generale › int. 2: 400 → 410', 'Tabelle › Scale: aggiunta']);
+    assert.deepStrictEqual(riga({ allegati: { from: [], to: [{ id: 1, nome: 'b.pdf' }], parziale: true } }), ['Allegati (solo ciò che cambia): nessuno → b.pdf']);
+  });
   it('i testi sono protetti: niente HTML dai dati', () => {
     const app = mk();
     const h = app.registroDettagliHtml(ev(1, { changes: { '<img src=x>': { from: '<script>', to: '"><img onerror=1>' } } }));
@@ -5052,33 +5075,24 @@ describe('UNIT — archivio documenti', () => {
     assert.deepStrictEqual([r.riservato, r.allegati[0].id, r.fornitoreId, app.passi.join()], [true, 70, 5, 'scheda']);
     assert.strictEqual(app.domande.length, 0);
   });
-  it('mostrare a tutti: conferma, prima la scheda e poi i file; rendere riservato: prima i file', async () => {
+  it('mostrare a tutti: conferma e salva la scheda, il file lo apre il server; riservato: scheda e poi chiude i file', async () => {
     const app = mk([d(1, { allegati: [f(10), f(11)] })]);
     await scheda(app, { id: 1 }, {}, true).salva();
     assert.match(app.domande[0], /a tutto il condominio[\s\S]*versioni precedenti/);
-    assert.deepStrictEqual(app.passi, ['scheda', 'apre 10', 'apre 11']);
+    assert.deepStrictEqual(app.passi, ['scheda'], 'la pagina non apre mai un file');
     app.passi.length = 0;
     await scheda(app, { id: 1 }).salva();
-    assert.deepStrictEqual(app.passi, ['chiude 10', 'chiude 11', 'scheda']);
+    assert.deepStrictEqual(app.passi, ['scheda', 'chiude 10', 'chiude 11']);
     assert.strictEqual(app.__get('state').documenti[0].riservato, true);
   });
-  it('se qualcosa si ferma a metà il file non resta aperto su una scheda riservata', async () => {
+  it('rendere riservato: scheda rifiutata, file non toccati; file non chiuso dalla pagina, la scheda resta salvata (lo chiude il server)', async () => {
     const cond = [d(1, { riservato: false })];
-    let app = mk(cond, ADMIN, { guasti: { 'chiude 10': 'storage/unknown' } });
+    let app = mk(cond, ADMIN, { salva: false });
     await scheda(app, { id: 1 }).salva();
-    assert.ok(!app.passi.includes('scheda') && app.__alerts.some((m) => /rimasto com'era/.test(m)));
-    app = mk(cond, ADMIN, { guasti: { 'chiude 10': 'storage/object-not-found' } });
+    assert.deepStrictEqual(app.passi, ['scheda']);
+    app = mk(cond, ADMIN, { guasti: { 'chiude 10': 'storage/unknown' } });
     await scheda(app, { id: 1 }).salva();
-    assert.ok(app.passi.includes('scheda'), 'un file che non c\'è più non blocca');
-    app = mk(cond, ADMIN, { salva: false });
-    await scheda(app, { id: 1 }).salva();
-    assert.deepStrictEqual(app.passi, ['chiude 10', 'scheda', 'apre 10'], 'scheda ancora condivisa sul server: il file si riapre');
-    app = mk(cond, ADMIN, { salva: false, server: { ...cond[0], riservato: true } });
-    await scheda(app, { id: 1 }).salva();
-    assert.deepStrictEqual(app.passi, ['chiude 10', 'scheda'], 'resa riservata da un altro: il file resta chiuso');
-    app = mk([d(1)], ADMIN, { guasti: { 'apre 10': 'storage/unknown' } });
-    await scheda(app, { id: 1 }, {}, true).salva();
-    assert.ok(app.__alerts.some((m) => /non riescono ancora ad aprire/.test(m)));
+    assert.deepStrictEqual([app.passi.join(), app.__get('state').documenti[0].riservato, app.__alerts.length], ['scheda,chiude 10', true, 0]);
   });
   it('nuova versione: la vecchia resta con le sue date; salvataggio rifiutato: il file nuovo si cancella', async () => {
     const prima = d(1, { validoFino: '2027-03-01', allegati: [f(10), { ...f(11), data: '2025-03-01' }] });
@@ -5109,13 +5123,6 @@ describe('UNIT — archivio documenti', () => {
     await scheda(app, { id: 1 }, fine).salva();
     assert.strictEqual(app.domande.length, 0, 'fine validità non cambiata');
   });
-  it('ripristino di un backup: i file si riallineano alle schede; un file mancante non conta, un errore sì', async () => {
-    const docs = [d(1), d(2, { riservato: false }), d(3, { riservato: false })];
-    const app = mk(docs, ADMIN, { guasti: { 'apre 30': 'storage/object-not-found' } });
-    assert.strictEqual(await app.allineaFileDocumenti(docs), true);
-    assert.deepStrictEqual(app.passi, ['chiude 10', 'apre 20', 'apre 30']);
-    assert.strictEqual(await mk(docs, ADMIN, { guasti: { 'chiude 10': 'storage/unknown' } }).allineaFileDocumenti(docs), false);
-  });
   it('eliminare: prima la scheda e poi tutti i file; con la scheda rifiutata i file restano', async () => {
     for (const [salva, atteso] of [[true, ['scheda', 'cancella 10', 'cancella 11']], [false, ['scheda']]]) {
       const app = mk([d(1, { allegati: [f(10), f(11)] })], ADMIN, { salva });
@@ -5125,6 +5132,20 @@ describe('UNIT — archivio documenti', () => {
       app.bindAzioniDocumenti();
       await b.onclick();
       assert.deepStrictEqual(app.passi, atteso);
+    }
+  });
+  it('eliminare: se c\'è una scadenza con lo stesso titolo chiede se togliere anche quella', async () => {
+    for (const risposta of [true, false]) {
+      const app = mk([d(1)]);
+      app.__get('state').scadenze = [{ id: 8, titolo: 'doc 1', data: '2027-05-01', edificioId: 1 }, { id: 9, titolo: 'Altra', data: '2027-05-01', edificioId: 1 }];
+      app.chiedi = async (x) => { app.domande.push(x); return app.domande.length === 1 || risposta; };
+      const b = { dataset: { delDocumento: '1' } };
+      app.document.getElementById = () => null;
+      app.document.querySelectorAll = (s) => s === '[data-del-documento]' ? [b] : [];
+      app.bindAzioniDocumenti();
+      await b.onclick();
+      assert.match(app.domande[1], /doc 1.*01\/05\/2027/);
+      assert.strictEqual(app.__get('state').scadenze.map((s) => s.id).join(), risposta ? '9' : '8,9');
     }
   });
   it('lettura negata: l\'app parte lo stesso e la pagina lo dice', async () => {
@@ -5435,5 +5456,29 @@ describe('UNIT — controllo settimanale della tecnologia', () => {
     const host = new Set(chieste.map(([u]) => new URL(u).host));
     assert.deepStrictEqual([...host].sort(), ['api.osv.dev', 'endoflife.date', 'neridarimini20.it', 'registry.npmjs.org']);
     for (const [, corpo] of chieste.filter(([, c]) => c)) for (const q of JSON.parse(corpo).queries) assert.deepStrictEqual(Object.keys(q), ['package', 'version']);
+  });
+});
+
+// Valori prima e dopo nelle voci del registro (functions/differenze.js).
+describe('UNIT — registro: differenze dei valori lunghi', () => {
+  const { cambiamento } = require('../functions/differenze');
+  it('valori corti interi; testo lungo: solo il punto che cambia', () => {
+    assert.deepStrictEqual(cambiamento('a', undefined), { from: 'a', to: null });
+    const base = 'x'.repeat(2000);
+    const c = cambiamento(base + ' vecchio ' + base, base + ' nuovo ' + base);
+    assert.ok(c.parziale && c.from.includes('vecchio') && c.to.includes('nuovo') && c.from.length < 120 && c.from.startsWith('…') && c.from.endsWith('…'));
+    assert.ok(cambiamento(null, base).to.length > 1900, 'un testo aggiunto resta leggibile');
+  });
+  it('tabella con 60 appartamenti: resta il solo appartamento cambiato, con il nome della tabella', () => {
+    const valori = Object.fromEntries(Array.from({ length: 60 }, (_, i) => ['interno ' + i, 16.6]));
+    const t = (v) => [{ id: 'generale', nome: 'Generale', valori: v }, { id: 'scale', nome: 'Scale', valori }];
+    assert.deepStrictEqual(cambiamento(t(valori), t({ ...valori, 'interno 59': 20 })),
+      { from: [{ id: 'generale', nome: 'Generale', valori: { 'interno 59': 16.6 } }], to: [{ id: 'generale', nome: 'Generale', valori: { 'interno 59': 20 } }], parziale: true });
+  });
+  it('elenchi lunghi: aggiunti e tolti; ordine e doppioni non inventano differenze di contenuto', () => {
+    const l = Array.from({ length: 80 }, (_, i) => 'argomento numero ' + i);
+    assert.deepStrictEqual(cambiamento(l, [...l.slice(1), 'nuovo']), { from: ['argomento numero 0'], to: ['nuovo'], parziale: true });
+    const f = Array.from({ length: 9 }, (_, i) => ({ id: i, nome: 'f' + i, storagePath: 'p'.repeat(80) + i }));
+    assert.deepStrictEqual(cambiamento(f, f.slice(1)), { from: [f[0]], to: [], parziale: true });
   });
 });

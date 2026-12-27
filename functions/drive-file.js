@@ -157,42 +157,62 @@ async function copiaFileSuDrive(credJson, bucket, { now = new Date(), limiteMs =
 // Esecuzione notturna: "non conclusa" prima di cominciare, così un'interruzione si vede.
 async function copiaFileNotturna(db, copia) {
   const stato = db.doc('appSettings/fileBackupStatus');
-  await stato.set({ ok: false, configurata: true, error: FILE_NON_CONCLUSA, at: new Date() });
+  // Notti di fila in cui il tempo non è bastato: dopo qualcuna avvisa controllo.js.
+  const prima = (await stato.get()).data()?.nottiIncomplete || 0;
+  await stato.set({ ok: false, configurata: true, error: FILE_NON_CONCLUSA, nottiIncomplete: prima, at: new Date() });
   let esito;
   try { esito = await copia(); }
   catch (e) { console.error('copiaFile', senzaNomi(e, 300)); esito = { ok: false, configurata: true, error: senzaNomi(e, 300) }; }
-  await stato.set({ ...esito, at: new Date() });
+  await stato.set({ ...esito, nottiIncomplete: esito.rimasti > 0 ? prima + 1 : esito.ok ? 0 : prima, at: new Date() });
   return esito;
 }
 
 // ─── Ripristino (scripts/restore-file-drive.js) ────────────────────
 // Rimette nell'archivio i file che mancano: uno presente non viene MAI sovrascritto.
 // Senza conferma elenca soltanto. filtro: testo contenuto nel percorso.
-async function ripristinaFile(credJson, bucket, { conferma = false, filtro = '', limiteMs = 3600000 } = {}) {
+// Dello stesso percorso il Drive può avere più copie (il file è stato sostituito): non si indovina quale serve
+// (audit 2026-12-27). Con più copie il file resta "daScegliere" finché non si passa la versione, cioè il codice
+// della copia; con scarica: true la versione scelta si restituisce (dati) senza toccare l'archivio.
+async function ripristinaFile(credJson, bucket, { conferma = false, filtro = '', versione = '', scarica = false, limiteMs = 3600000 } = {}) {
   const cred = credenziali(credJson);
   if (!cred) throw new Error('Credenziali del Drive mancanti o non valide.');
   const signal = AbortSignal.timeout(limiteMs), token = await accesso(cred, signal);
   const drive = await elencoDrive(token, await cartella(token, signal, CARTELLA_FILE), signal);
   const presenti = new Set((await elencoArchivio(bucket)).map((a) => a.name));
-  // Più copie dello stesso percorso: prima quella ancora viva, poi la più recente.
-  const scelte = new Map();
+  const perNome = new Map();
   drive.filter((d) => d.name.startsWith(PREFISSO_FILE) && d.name.includes(filtro))
-    .sort((a, b) => (a.appProperties?.sparitoIl ? 1 : 0) - (b.appProperties?.sparitoIl ? 1 : 0) || String(b.createdTime).localeCompare(String(a.createdTime)))
-    .forEach((d) => { if (!scelte.has(d.name)) scelte.set(d.name, d); });
-  const mancanti = [...scelte.values()].filter((d) => !presenti.has(d.name));
-  const errori = [];
-  let ripristinati = 0;
-  if (conferma) for (const d of mancanti) {
+    .sort((a, b) => String(b.createdTime).localeCompare(String(a.createdTime))) // dalla più recente
+    .forEach((d) => perNome.set(d.name, [...(perNome.get(d.name) || []), d]));
+  const scelta = versione ? drive.find((d) => d.id === versione && d.name.startsWith(PREFISSO_FILE)) : null;
+  if (versione && !scelta) throw new Error('Versione non trovata fra le copie sul Drive: ' + versione);
+  const prendi = async (d) => {
+    const r = await fetch(`${API}/files/${d.id}?alt=media`, { headers: { Authorization: 'Bearer ' + token }, signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const dati = Buffer.from(await r.arrayBuffer());
+    if (crypto.createHash('md5').update(dati).digest('hex') !== d.md5Checksum) throw new Error('contenuto scaricato diverso dalla copia');
+    return dati;
+  };
+  if (scarica) {
+    if (!scelta) throw new Error('Per scaricare una copia serve la sua versione.');
+    return { nome: scelta.name, dati: await prendi(scelta) };
+  }
+  if (scelta && presenti.has(scelta.name)) throw new Error('Nell\'app c\'è già un file con questo percorso e non si sovrascrive: scarica la versione e ricaricala dall\'app.');
+  const versioni = (l) => l.map((d) => ({ versione: d.id, copiataIl: String(d.createdTime || ''), size: Number(d.size) || 0, sparitoIl: d.appProperties?.sparitoIl || '' }));
+  const gruppi = scelta ? [[scelta]] : [...perNome.values()].filter((l) => !presenti.has(l[0].name));
+  const mancanti = gruppi.map((l) => l[0]);
+  const daScegliere = gruppi.filter((l) => l.length > 1).map((l) => ({ nome: l[0].name, versioni: versioni(l) }));
+  // File presenti di cui il Drive ha anche una copia precedente: si possono scaricare.
+  const sostituiti = scelta ? [] : [...perNome.values()].filter((l) => presenti.has(l[0].name) && l.length > 1).map((l) => ({ nome: l[0].name, versioni: versioni(l) }));
+  const errori = [], ripristinati = [];
+  if (conferma) for (const [d, ...altre] of gruppi) {
+    if (altre.length) continue;
     try {
-      const r = await fetch(`${API}/files/${d.id}?alt=media`, { headers: { Authorization: 'Bearer ' + token }, signal });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const dati = Buffer.from(await r.arrayBuffer());
-      if (crypto.createHash('md5').update(dati).digest('hex') !== d.md5Checksum) throw new Error('contenuto scaricato diverso dalla copia');
+      const dati = await prendi(d);
       await bucket.file(d.name).save(dati, { contentType: d.mimeType || 'application/octet-stream', resumable: false, preconditionOpts: { ifGenerationMatch: 0 } });
-      ripristinati++;
+      ripristinati.push(d.name);
     } catch (e) { errori.push(`${d.name}: ${e.message || e}`); }
   }
-  return { copie: drive.length, mancanti: mancanti.map((d) => ({ nome: d.name, size: Number(d.size) || 0, sparitoIl: d.appProperties?.sparitoIl || '' })), ripristinati, errori };
+  return { copie: drive.length, mancanti: mancanti.map((d) => ({ nome: d.name, size: Number(d.size) || 0, sparitoIl: d.appProperties?.sparitoIl || '' })), daScegliere, sostituiti, ripristinati: ripristinati.length, percorsi: ripristinati, errori };
 }
 
 module.exports = { copiaFileSuDrive, copiaFileNotturna, ripristinaFile, pianoCopia, CARTELLA_FILE, GIORNI_SPARITI, FILE_NON_CONCLUSA };

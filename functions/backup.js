@@ -54,7 +54,7 @@ async function buildBackup(db) {
 // Riscrive i documenti del backup (sovrascrivendo quelli con lo stesso
 // percorso). Non cancella documenti assenti dal backup: chi ripristina decide
 // se svuotare prima (vedi scripts/restore-backup.js).
-// I record degli edifici ricevono _restoredAt: il trigger auditTrail ignora
+// I record degli edifici, le schede dei condomini e la configurazione ricevono _restoredAt: il registro ignora
 // queste scritture (altrimenti attribuirebbe una "creazione" all'ultimo autore
 // del record al momento del ripristino); il ripristino stesso va registrato da
 // chi lo esegue (scripts/restore-backup.js).
@@ -63,7 +63,7 @@ async function restoreBackup(db, backup) {
   const restoredAt = Timestamp.now();
   let batch = db.batch(); let n = 0; let total = 0;
   const write = async (ref, data) => {
-    const isRecord = /^buildings\/[^/]+\/[^/]+\/[^/]+$/.test(ref.path);
+    const isRecord = /^(buildings\/[^/]+(\/[^/]+\/[^/]+)?|appdata\/(cm_categorie|cm_config|cm_branding|cm_privacy))$/.test(ref.path);
     batch.set(ref, isRecord ? { ...decode(data), _restoredAt: restoredAt } : decode(data)); n++; total++;
     if (n === 400) { await batch.commit(); batch = db.batch(); n = 0; }
   };

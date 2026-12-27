@@ -6,6 +6,7 @@ const { backupNotturno } = require('./backup');
 const { REGIONI_CALLABLE } = require('./regioni');
 const { copiaSuDrive } = require('./drive');
 const { copiaFileSuDrive, copiaFileNotturna } = require('./drive-file');
+const { allineaFile, allineaTutti } = require('./documenti');
 const { defineSecret } = require('firebase-functions/params');
 // Credenziali per la copia su Google Drive (scripts/drive-autorizza.js).
 const DRIVE_BACKUP = defineSecret('DRIVE_BACKUP');
@@ -21,7 +22,11 @@ const permessi = require('./permessi');
 // Ruolo del chiamante riletto dal database per le operazioni sensibili: vedi ruolo.js.
 const ruoloDb = require('./ruolo');
 // Voci del registro modifiche con id stabile (una riconsegna non le duplica).
-const { scriviEvento } = require('./eventi');
+const { scriviEvento, conTentativi, eGestore, conGestore } = require('./eventi');
+// Email al Super Admin a ogni nomina o revoca di un amministratore: vedi avvisi-ruoli.js.
+const { avvisaRuolo, amministra } = require('./avvisi-ruoli');
+const { cambiamento, clip, stableStringify } = require('./differenze');
+const { posta: { GMAIL_APP_PASSWORD } } = require('./notifiche');
 // Il condomino corregge da solo i propri dati personali: vedi profilo.js.
 const profilo = require('./profilo');
 
@@ -102,6 +107,7 @@ exports.setUserRole = onCall({ region: REGIONI_CALLABLE }, async (request) => {
     role,
     buildingId: role === 'superAdmin' ? null : String(buildingId),
     actorUid: request.auth.uid,
+    ...(callerRole === 'superAdmin' ? { gestore: true } : {}),
     at: FieldValue.serverTimestamp(),
   });
 
@@ -382,19 +388,62 @@ async function recordLogin(profile) {
 // generano eventi. Per i condomini allinea anche i permessi dell'account
 // (permessi.js, audit 2026-10-15).
 // ═══════════════════════════════════════════════════════════════
-const MAX_VALUE_LEN = 500;
-
-exports.auditTrail = onDocumentWritten({ document: 'buildings/{buildingId}/{coll}/{docId}', region: 'europe-west1' }, async (event) => {
+exports.auditTrail = onDocumentWritten({ document: 'buildings/{buildingId}/{coll}/{docId}', region: 'europe-west1', timeoutSeconds: 120, secrets: [GMAIL_APP_PASSWORD] }, async (event) => {
   // Storici degli invii (email: lo scrive il server; WhatsApp: solo a chi è
   // stato aperto il messaggio): non sono modifiche ai dati del condominio.
   if (event.params.coll === 'invii' || event.params.coll === 'inviiWhatsapp') return;
-  await registraModifica(event);
-  // Condomini: allinea anche i permessi del loro account (permessi.js). Sta
-  // in questo trigger, che scatta già a ogni scrittura, per non aggiungere
-  // un'esecuzione in più per ogni modifica.
-  if (event.params.coll === 'members' && event.data?.after?.exists) {
-    await permessi.allineaPermessi(event.data.after.ref, event.data.before?.exists ? event.data.before.data() : null);
-  }
+  // Condomini: allinea anche i permessi del loro account (permessi.js); documenti: apre o chiude i file come
+  // dice la scheda (documenti.js). Stanno in questo trigger, che scatta già a ogni scrittura, per non aggiungere
+  // un'esecuzione in più per ogni modifica. I lavori sono indipendenti e ognuno si riprova da solo: un intoppo
+  // del registro non lascia i permessi a chi non deve più averli (audit 2026-12-27).
+  const { coll } = event.params;
+  const prima = event.data?.before?.exists ? event.data.before.data() : null;
+  const dopo = event.data?.after?.exists ? event.data.after : null;
+  const lavori = [() => registraModifica(event)];
+  if (coll === 'members' && dopo) lavori.push(() => permessi.allineaPermessi(dopo.ref, prima));
+  if (coll === 'documents') lavori.push(() => allineaFile(getStorage().bucket(), (dopo || event.data.before).ref, prima));
+  const esiti = await Promise.allSettled(lavori.map((l) => conTentativi(l)));
+  if (coll === 'members') await avvisaNomina(event, prima, dopo?.data() || null);
+  const errore = esiti.find((x) => x.status === 'rejected');
+  if (errore) throw errore.reason;
+});
+
+const AUTOMATISMI = ['backfill', 'whoami-auto', 'migrazione-contatti'];
+const daRipristino = (prima, dopo) => !!dopo?._restoredAt && stableStringify(dopo._restoredAt) !== stableStringify(prima?._restoredAt);
+
+// Nomina o revoca di un amministratore: email al Super Admin (decisione del 2026-12-27).
+async function avvisaNomina(event, prima, dopo) {
+  // (la cancellazione fisica si fa solo dalla console, dal gestore stesso)
+  if (!dopo || amministra(prima) === amministra(dopo) || AUTOMATISMI.includes(dopo._updatedBy) || daRipristino(prima, dopo)) return;
+  const { buildingId } = event.params, uid = dopo._updatedBy;
+  let attore = 'autore non registrato';
+  try {
+    if (await eGestore(db, uid)) attore = 'Super Admin';
+    else if (uid) attore = (await db.collection(`buildings/${buildingId}/members`).where('uid', '==', uid).limit(1).get()).docs[0]?.data().nome || attore;
+  } catch (e) { console.error('avvisaNomina', e.message); }
+  await avvisaRuolo({ id: String(event.id || Date.now()).replace(/[^\w-]/g, '').slice(0, 100), buildingId, persona: dopo.nome, attore, nominato: amministra(dopo) });
+}
+
+// Scheda del condominio e configurazione (audit 2026-12-27): le cambia solo il Super Admin e prima non
+// lasciavano traccia. La scheda sta nel registro del condominio; la configurazione vale per tutti e la vede
+// solo il Super Admin. Il registro accessi (cm_login_stats) cambia a ogni ingresso: non è una modifica.
+exports.auditCondominio = onDocumentWritten({ document: 'buildings/{buildingId}', region: 'europe-west1' }, (event) =>
+  conTentativi(() => registraModifica({ id: event.id, data: event.data, params: { buildingId: event.params.buildingId, coll: 'buildings', docId: event.params.buildingId } })));
+
+const CONFIGURAZIONE = ['cm_categorie', 'cm_config', 'cm_branding', 'cm_privacy'];
+exports.auditConfigurazione = onDocumentWritten({ document: 'appdata/{key}', region: 'europe-west1' }, async (event) => {
+  const { key } = event.params;
+  if (!CONFIGURAZIONE.includes(key)) return;
+  // Il valore è un testo JSON: si registra il contenuto, non il testo.
+  const leggi = (s) => {
+    if (!s?.exists) return null;
+    const { value, ...resto } = s.data();
+    if (typeof value !== 'string') return s.data();
+    try { return { ...resto, valore: JSON.parse(value) }; } catch (e) { return { ...resto, valore: value }; }
+  };
+  const finto = (dati) => ({ exists: !!dati, data: () => dati });
+  await conTentativi(() => registraModifica({ id: event.id, params: { buildingId: null, coll: 'appdata', docId: key },
+    data: { before: finto(leggi(event.data?.before)), after: finto(leggi(event.data?.after)) } }));
 });
 
 async function registraModifica(event) {
@@ -404,10 +453,10 @@ async function registraModifica(event) {
   // scrive (_deletedBy è un metadato di cancellazione, non l'autore: audit 2026-10-24).
   // Le impostazioni non hanno i metadati dei record: lì la firma, obbligata dalle rules, è aggiornatoDa.
   const actor = after?._updatedBy ?? (event.params.coll === 'impostazioni' ? after?.aggiornatoDa ?? null : null);
-  if (actor === 'backfill' || actor === 'whoami-auto' || actor === 'migrazione-contatti') return;
+  if (AUTOMATISMI.includes(actor)) return;
   // Scrittura di un ripristino da backup (vedi backup.js): non è un'azione
   // dell'ultimo autore del record.
-  if (after?._restoredAt && stableStringify(after._restoredAt) !== stableStringify(before?._restoredAt)) return;
+  if (daRipristino(before, after)) return;
 
   let type;
   if (!before) type = 'created';
@@ -424,13 +473,14 @@ async function registraModifica(event) {
     const b = stableStringify(after?.[k]);
     if (a === b) continue;
     // Quote: solo le righe con la percentuale cambiata, mai tagliate a metà (con molti
-    // condomini l'elenco intero superava MAX_VALUE_LEN e diventava illeggibile).
+    // condomini l'elenco intero superava MAX_VALUE_LEN e diventava illeggibile). Gli altri
+    // valori lunghi: solo la parte che cambia (differenze.js).
     changes[k] = k === 'split' && (Array.isArray(before?.[k]) || Array.isArray(after?.[k]))
-      ? quoteCambiate(before?.[k], after?.[k]) : { from: clip(before?.[k]), to: clip(after?.[k]) };
+      ? quoteCambiate(before?.[k], after?.[k]) : cambiamento(before?.[k], after?.[k]);
   }
   if (type === 'updated' && !Object.keys(changes).length) return;
 
-  await scriviEvento(db, event.id, '', {
+  await scriviEvento(db, event.id, '', await conGestore(db, {
     type: `record.${type}`,
     buildingId: event.params.buildingId,
     collection: event.params.coll,
@@ -441,7 +491,7 @@ async function registraModifica(event) {
     changes: type === 'updated' || type === 'restored' ? changes : {},
     riepilogo: riepilogoDi(after ?? before),
     at: FieldValue.serverTimestamp(),
-  });
+  }));
 
   // Nomine (decisione del 2026-10-15): un amministratore di condominio può
   // nominare altri amministratori o dare "Modifica". Resta permesso, ma ogni
@@ -452,7 +502,7 @@ async function registraModifica(event) {
     const LIVELLO = { member: 1, editor: 2, adminEdificio: 3 };
     const nuovo = ruolo(after), prima = ruolo(before);
     if (LIVELLO[nuovo] > LIVELLO[prima]) {
-      await scriviEvento(db, event.id, 'nomina', {
+      await scriviEvento(db, event.id, 'nomina', await conGestore(db, {
         type: 'role.nominated',
         buildingId: event.params.buildingId,
         collection: 'members',
@@ -462,7 +512,7 @@ async function registraModifica(event) {
         previousRole: prima,
         actorUid: actor,
         at: FieldValue.serverTimestamp(),
-      });
+      }));
     }
   }
 }
@@ -492,23 +542,6 @@ function quoteCambiate(prima, dopo) {
   return { from: scelte(a), to: scelte(b) };
 }
 
-function clip(v) {
-  if (v === undefined) return null;
-  const s = typeof v === 'string' ? v : JSON.stringify(v);
-  if (s == null) return null;
-  return s.length > MAX_VALUE_LEN ? s.slice(0, MAX_VALUE_LEN) + '…' : (typeof v === 'string' ? v : JSON.parse(s));
-}
-
-// Serializzazione con chiavi ordinate, per confrontare due versioni di un campo.
-function stableStringify(v) {
-  if (v && typeof v.toDate === 'function') return JSON.stringify(v.toDate().toISOString());
-  if (Array.isArray(v)) return '[' + v.map(stableStringify).join(',') + ']';
-  if (v && typeof v === 'object') {
-    return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
-  }
-  return JSON.stringify(v ?? null);
-}
-
 // ═══════════════════════════════════════════════════════════════
 // dailyBackup
 // Ogni notte alle 3 (ora italiana) salva tutto Firestore in un file JSON su
@@ -530,6 +563,8 @@ exports.dailyBackup = onSchedule({ schedule: '0 3 * * *', timeZone: 'Europe/Rome
 // Ogni notte alle 3:20 i file caricati (allegati) nuovi vanno sullo stesso Drive: vedi drive-file.js.
 // maxInstances 1: due copie insieme caricherebbero gli stessi file due volte.
 exports.copiaFile = onSchedule({ schedule: '20 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1, secrets: [DRIVE_BACKUP] }, async () => {
+  // Rete di sicurezza: i file dei documenti aperti o chiusi come dicono le schede. Un errore non ferma la copia.
+  await allineaTutti(db, getStorage().bucket()).catch((e) => console.error('allineaTutti', e.message));
   await copiaFileNotturna(db, () => copiaFileSuDrive(DRIVE_BACKUP.value(), getStorage().bucket()));
 });
 

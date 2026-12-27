@@ -16,13 +16,14 @@ const path = require('path');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { posta } = require('./notifiche');
-const { interni } = require('./controllo');
+const { interni, NON_CONCLUSO } = require('./controllo');
 
 const { GMAIL_APP_PASSWORD, EMULATORE, spedisci, pagina, escHtml, unaRiga, dataTraGiorni } = posta;
 const SITO = 'https://neridarimini20.it/';
 const GIORNO = 86400000;
 const PREAVVISO_GIORNI = 180; // fine del supporto: avvisa da sei mesi prima
 const MAX_DETTAGLI = 40;
+const LIMITE_MS = 180000; // tempo per tutte le fonti insieme: la funzione ne ha 300 s, il resto serve all'email
 const GRAVITA = { CRITICAL: ['critica', 4], HIGH: ['alta', 3], MODERATE: ['media', 2], LOW: ['bassa', 1] };
 
 async function scarica(url, opz = {}) {
@@ -109,7 +110,21 @@ async function supportoNode(node, ora, prendi) {
 
 // ─── Esame ─────────────────────────────────────────────────────────
 // Ritorna { daFare, daPianificare, minori, nonVerificati }: elenchi di frasi pronte per l'email.
-async function esamina({ prendi = scarica, ora = Date.now(), node = process.version, lockPubblicato } = {}) {
+// Fonti lente: passato limiteMs le richieste che restano falliscono subito e finiscono fra i "non verificati".
+// Prima ognuna aveva il suo tempo ma non c'era un totale, e la funzione poteva chiudersi senza spedire l'email.
+function entroIlTempo(prendi, limiteMs) {
+  const fine = Date.now() + limiteMs;
+  return async (...a) => {
+    const resta = fine - Date.now();
+    if (resta <= 0) throw new Error('tempo esaurito');
+    let t;
+    const scaduto = new Promise((_, ko) => { t = setTimeout(() => ko(new Error('tempo esaurito')), resta); });
+    try { return await Promise.race([prendi(...a), scaduto]); } finally { clearTimeout(t); }
+  };
+}
+
+async function esamina({ prendi: fonte = scarica, ora = Date.now(), node = process.version, lockPubblicato, limiteMs = LIMITE_MS } = {}) {
+  const prendi = entroIlTempo(fonte, limiteMs);
   const daFare = [], daPianificare = [], minori = [], nonVerificati = [];
   const prova = async (nome, f) => {
     try { return await f(); } catch (e) {
@@ -167,6 +182,8 @@ function componi(e) {
 
 async function eseguiControlloTecnologia({ ora = Date.now(), ...opz } = {}) {
   const db = getFirestore();
+  // "Non concluso" prima di cominciare: se la funzione si interrompe lo segnala il controllo delle 7:30.
+  await db.doc('appSettings/controlloTecnologia').set({ at: FieldValue.serverTimestamp(), email: NON_CONCLUSO, errore: null });
   const e = await esamina({ ora, ...opz });
   const { oggetto, html, testo } = componi(e);
   const numeri = { daFare: e.daFare.length, daPianificare: e.daPianificare.length, minori: e.minori.length, nonVerificati: e.nonVerificati.length };

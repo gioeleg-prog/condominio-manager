@@ -46,6 +46,10 @@ function allowedType() {
     request.resource.contentType.matches('text/(plain|csv)');
 }
 
+function nonCondiviso() {
+  return !(request.resource.metadata != null && 'condiviso' in request.resource.metadata && request.resource.metadata.condiviso == 'si');
+}
+
 service firebase.storage {
   match /b/{bucket}/o {
     // Audit 2026-10-24: solo lo spazio allegati del condominio, un file per
@@ -68,7 +72,8 @@ service firebase.storage {
     }
     // Archivio Documenti (js/sezioni/documenti.js): spazio separato, fino a 10 MB, scritto solo dagli
     // amministratori. Il resto del condominio apre un file solo se è segnato come condiviso nei suoi
-    // metadati (condiviso = 'si', lo scrive l'app quando il documento viene mostrato a tutti). Senza
+    // metadati (condiviso = 'si'). Quel segno lo mette solo il server, dalla scheda (functions/documenti.js,
+    // audit 2026-12-27): dall'app un file si può soltanto chiudere. Senza
     // quel segno, per esempio dopo un ripristino dalla copia su Drive, il file resta chiuso.
     // Serve un segno sul file perché le regole di Storage non leggono Firestore senza un permesso in più.
     match /buildings/{buildingId}/documenti/{fileName} {
@@ -78,11 +83,11 @@ service firebase.storage {
       allow create: if isAdmin(buildingId) && resource == null &&
         fileName.size() <= 300 &&
         request.resource.size <= 10 * 1024 * 1024 &&
-        allowedType();
+        allowedType() && nonCondiviso();
       // Solo i metadati (il segno condiviso): il contenuto di un file già caricato non si sostituisce.
       allow update: if isAdmin(buildingId) &&
         request.resource.size <= 10 * 1024 * 1024 &&
-        allowedType();
+        allowedType() && nonCondiviso();
       allow delete: if isAdmin(buildingId);
     }
     // Default deny esplicito.

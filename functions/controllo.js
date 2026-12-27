@@ -40,6 +40,8 @@ const SOGLIA_BACKUP_ORE = 26;
 const SOGLIA_ERRORI = 10;
 const SOGLIA_AUMENTO = 5;
 const RIPROVA_MS = 10 * 60000;
+const NOTTI_INCOMPLETE = 3; // decisione del 2026-12-27: avvisare se la copia dei file non finisce da più notti
+const NON_CONCLUSO = 'non conclusa'; // esito provvisorio del controllo della domenica (tecnologia.js)
 
 const db = () => getFirestore();
 const ms = (t) => (t?.toMillis ? t.toMillis() : (t instanceof Date ? t.getTime() : 0));
@@ -75,6 +77,7 @@ async function controllaFile(ora) {
   if (f.ok === false) return { titolo: 'Copia dei file su Google Drive non riuscita', righe: [(f.errori ? `${f.errori} operazioni non riuscite. ` : '') + unaRiga(f.error || 'errore sconosciuto', 300)] };
   const righe = [];
   if (f.segnati >= SOGLIA_SPARITI) righe.push(`Stanotte ${f.segnati} file non risultano più nell'app: se non li avete cancellati voi, le copie restano sul Drive per 90 giorni.`);
+  if (f.nottiIncomplete >= NOTTI_INCOMPLETE) righe.push(`La copia non finisce da ${f.nottiIncomplete} notti: mancano ancora ${f.rimasti} file.`);
   if (f.liberoMB != null && f.liberoMB < SOGLIA_LIBERO_MB) righe.push(`Sul Drive restano solo ${f.liberoMB} MB liberi.`);
   return righe.length ? { titolo: 'Copia dei file da controllare', righe } : null;
 }
@@ -86,8 +89,16 @@ async function controllaTecnologia(ora) {
   if (!s.exists) return null;
   const c = s.data();
   if (ora - ms(c.at) > 8 * GIORNO) return { titolo: 'Controllo settimanale della tecnologia non eseguito', righe: [`L'ultimo è del ${quando(ms(c.at))}.`] };
+  if (c.email === NON_CONCLUSO && ora - ms(c.at) > ORA) return { titolo: 'Controllo settimanale della tecnologia non concluso', righe: [`Partito il ${quando(ms(c.at))}, si è interrotto prima di spedire il resoconto.`] };
   if (c.email === 'errore') return { titolo: 'Resoconto del controllo tecnologia non inviato', righe: [unaRiga(c.errore || 'errore sconosciuto', 300)] };
   return null;
+}
+
+// Email sulle nomine degli amministratori (avvisi-ruoli.js) non partite.
+async function controllaRuoli(ora) {
+  const ferme = (await db().collection('serviceAlerts').where('creatoIl', '>=', new Date(ora - GIORNO)).get()).docs.map((d) => d.data())
+    .filter((v) => v.tipo === 'ruolo' && (v.stato === 'errore' || (v.stato === 'in invio' && ora - ms(v.creatoIl) > ORA)));
+  return ferme.length ? { titolo: 'Avvisi sulle nomine degli amministratori non inviati', righe: ferme.map((v) => unaRiga(v.oggetto, 200)) } : null;
 }
 
 async function controllaErrori(ora) {
@@ -133,7 +144,7 @@ async function controllaEmail(ora) {
 
 // I controlli insieme: uno che fallisce (es. lettura di Firestore) diventa
 // un problema "Controllo … non riuscito" e non fa perdere gli altri.
-const CONTROLLI = [['del backup', controllaBackup], ['della copia dei file', controllaFile], ['degli errori dell\'app', controllaErrori], ['delle email ai condomini', controllaEmail], ['della tecnologia', controllaTecnologia]];
+const CONTROLLI = [['del backup', controllaBackup], ['della copia dei file', controllaFile], ['degli errori dell\'app', controllaErrori], ['delle email ai condomini', controllaEmail], ['della tecnologia', controllaTecnologia], ['degli avvisi sulle nomine', controllaRuoli]];
 
 async function raccogli(controlli, ora) {
   const esiti = await Promise.all(controlli.map(([nome, f]) => f(ora).catch((e) => {
@@ -251,6 +262,7 @@ exports.provaAvvisi = onCall({ region: REGIONI_CALLABLE, secrets: [GMAIL_APP_PAS
   return eseguiControllo({ prova: true, autoreUid: request.auth.uid });
 });
 
-// Usati anche da tecnologia.js.
+// Usati anche da tecnologia.js e avvisi-ruoli.js.
 exports.interni = { destinatari, prenota };
-exports._test = { controllaTecnologia, eseguiControllo, raccogli, controllaBackup, controllaFile, controllaErrori, controllaEmail, destinatari, componi };
+exports.NON_CONCLUSO = NON_CONCLUSO;
+exports._test = { controllaTecnologia, controllaRuoli, eseguiControllo, raccogli, controllaBackup, controllaFile, controllaErrori, controllaEmail, destinatari, componi };

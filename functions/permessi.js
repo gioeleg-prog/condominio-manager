@@ -11,7 +11,9 @@
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-const { posta: { dataTraGiorni, ingressoFuturo, uscitaArrivata } } = require('./notifiche');
+const { posta: { dataTraGiorni, ingressoFuturo, uscitaArrivata, GMAIL_APP_PASSWORD } } = require('./notifiche');
+const { conGestore } = require('./eventi');
+const { avvisaRuolo } = require('./avvisi-ruoli');
 
 const auth = () => getAuth();
 const db = () => getFirestore();
@@ -49,11 +51,11 @@ async function riduciPermessi(uid, buildingId, nuovoRuolo, actor) {
     role: nuovoRuolo || null, buildingId: nuovoRuolo ? String(buildingId) : null,
     updatedAt: FieldValue.serverTimestamp(), updatedBy: actor,
   }, { merge: true });
-  await db().collection('auditEvents').add({
+  await db().collection('auditEvents').add(await conGestore(db(), {
     type: nuovoRuolo ? 'role.reduced' : 'role.revoked',
     targetUid: uid, role: nuovoRuolo || null, previousRole: claims.role,
     buildingId: String(buildingId), actorUid: actor, at: FieldValue.serverTimestamp(),
-  });
+  }));
   return true;
 }
 
@@ -98,12 +100,17 @@ async function revocaUsciti(oggi = dataTraGiorni(0)) {
   let n = 0;
   for (const d of snap.docs) {
     const m = d.data();
-    if (m.uid && !membroAttivo(m, oggi) && await togliPermessi(m.uid, d.ref.parent.parent.id, 'permessiUsciti')) n++;
+    if (!m.uid || membroAttivo(m, oggi)) continue;
+    const buildingId = d.ref.parent.parent.id;
+    if (!await togliPermessi(m.uid, buildingId, 'permessiUsciti')) continue;
+    n++;
+    // Un amministratore arrivato alla data di uscita: nessuno scrive la sua scheda quel giorno, l'avviso parte da qui.
+    if (m.isAdmin === true) await avvisaRuolo({ id: `uscita_${buildingId}_${d.id}_${oggi}`, buildingId, persona: m.nome, attore: 'sistema (data di uscita arrivata)', nominato: false });
   }
   return n;
 }
 
-exports.permessiUsciti = onSchedule({ schedule: '30 0 * * *', timeZone: 'Europe/Rome', region: 'europe-west1' }, async () => {
+exports.permessiUsciti = onSchedule({ schedule: '30 0 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', secrets: [GMAIL_APP_PASSWORD] }, async () => {
   await revocaUsciti();
 });
 
