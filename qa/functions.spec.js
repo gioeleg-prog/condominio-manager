@@ -492,7 +492,7 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       assert.match(su.oggetto, /nuovo amministratore/);
       assert.deepStrictEqual(su.destinatari, ['superadmin@qa.test']);
       const dopo = (await fs.getDoc(ref)).data();
-      await fs.setDoc(ref, signed(a, { ...dopo, nickname: 'Zeta' }, dopo)); // una modifica qualunque non avvisa
+      await fs.setDoc(ref, signed(a, { ...dopo, username: 'Zeta' }, dopo)); // una modifica qualunque non avvisa
       await fs.setDoc(ref, signed(a, { ...dopo, isAdmin: false, canEdit: false }, dopo));
       const due = await waitFor(async () => { const l = await avvisi(); return l.length >= 2 ? l : null; }, 40000);
       assert.ok(due?.some((v) => /revocato/.test(v.oggetto)), 'avviso di revoca mancante');
