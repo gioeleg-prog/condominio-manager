@@ -223,6 +223,26 @@ test.describe('Telefono', () => {
       expect(largo, `pagina ${p} più larga dello schermo`).toBeLessThanOrEqual(0);
     }
   });
+  test('menu ☰: si apre e resta aperto, si chiude toccando la pagina, porta alle sezioni fuori dalla barra in basso', async ({ page }) => {
+    const problemi = sorveglia(page);
+    await accedi(page, 'admin1@qa.test');
+    const menu = page.locator('.sidebar');
+    const voce = menu.locator('[data-page="documenti"]');
+    await expect(page.locator('.bottom-nav [data-page="documenti"]')).toHaveCount(0);
+    await expect(menu).not.toBeInViewport();
+    await page.locator('#btn-hamburger').tap();
+    await expect(menu).toHaveClass(/\bopen\b/);
+    await expect(voce).toBeInViewport();
+    // Tocco sulla pagina, a destra del menu.
+    await page.touchscreen.tap(350, 400);
+    await expect(menu).not.toHaveClass(/\bopen\b/);
+    await expect(menu).not.toBeInViewport();
+    await page.locator('#btn-hamburger').tap();
+    await voce.tap();
+    await expect.poll(() => page.evaluate(() => state.page)).toBe('documenti');
+    await expect(menu).not.toBeInViewport();
+    expect(problemi).toEqual([]);
+  });
 });
 
 test.describe('Spese (modifica i dati)', () => {
