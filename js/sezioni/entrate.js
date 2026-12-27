@@ -312,6 +312,18 @@ function renderEntrate() {
   </div>`;
 }
 
+// Chi può comparire in un versamento: gli attivi e, in fondo, chi non lo è più (paga ancora i suoi arretrati).
+// L'intestatario già salvato resta sempre in elenco, altrimenti riaprendo la scheda si perdeva.
+function opzioniCondominoVersamento(scelto) {
+  const tutti = state.condomini.filter(c => c.edificioId === state.edificioAttivo && !c.superAdmin);
+  const voce = (c, nota = '') => `<option value="${esc(c.id)}" ${String(c.id) === String(scelto) ? 'selected' : ''}>${esc(c.nome)} — ${esc(c.appartamento)}${nota}</option>`;
+  const usciti = tutti.filter(c => c.disabled);
+  const ignoto = scelto != null && scelto !== '' && !tutti.some(c => String(c.id) === String(scelto));
+  return tutti.filter(c => !c.disabled).map(c => voce(c)).join('')
+    + (usciti.length ? `<optgroup label="Non più attivi">${usciti.map(c => voce(c, ' (non più attivo)')).join('')}</optgroup>` : '')
+    + (ignoto ? `<option value="${esc(scelto)}" selected>Persona non più in elenco</option>` : '');
+}
+
 function renderModalEntrata(d) {
   const isPrevisionale = d?.previsionale || false;
   const isEdit = !!d?.id;
@@ -333,7 +345,7 @@ function renderModalEntrata(d) {
           <button id="tab-effettivo" class="btn ${!isPrevisionale?'btn-primary':'btn-secondary'} btn-sm" style="flex:1">💰 Effettivo</button>
           <button id="tab-previsionale" class="btn ${isPrevisionale?'btn-primary':'btn-secondary'} btn-sm" style="flex:1">🔮 Previsionale / Rate</button>
         </div>` : ''}
-        <input type="hidden" id="m-previsionale" value="${isPrevisionale?'1':'0'}">
+        <input type="hidden" id="m-previsionale" value="${isPrevisionale&&!isEdit?'1':'0'}">
 
         <!-- INFO PREVISIONALE -->
         <div id="prev-info" style="display:${isPrevisionale&&!isEdit?'block':'none'};margin-bottom:.75rem">
@@ -390,7 +402,7 @@ function renderModalEntrata(d) {
               <label>Condomino *</label>
               <select id="m-condo-s">
                 <option value="">— Seleziona —</option>
-                ${condominiList.map(c=>`<option value="${c.id}" ${c.id===d?.condominoId?'selected':''}>${esc(c.nome)} — ${esc(c.appartamento)}</option>`).join('')}
+                ${opzioniCondominoVersamento(d?.condominoId)}
               </select>
             </div>
             <div class="field"><label>Data *</label><input type="date" id="m-data-s" value="${esc(d?.data||ymdLocale(new Date()))}"></div>
@@ -413,7 +425,8 @@ function renderModalEntrata(d) {
       <div class="modal-footer">
         <button class="btn btn-secondary" id="modal-cancel">Annulla</button>
         ${isEdit && isPrevisionale
-          ? `<button class="btn btn-success" id="modal-save">✅ Valida come effettivo</button>`
+          ? `<button class="btn btn-secondary" id="modal-salva-prevista">💾 Salva, resta prevista</button>
+             <button class="btn btn-success" id="modal-save">✅ Valida come effettivo</button>`
           : `<button class="btn btn-primary" id="modal-save">💾 ${isPrevisionale?'Pianifica rate':'Registra'}</button>`}
       </div>
     </div>
@@ -1073,15 +1086,10 @@ function bindAzioniEntrate() {
     btn.onclick = async () => {
       const id = parseInt(btn.dataset.validaEntrata);
       const e0 = state.entrate.find(e => e.id === id);
-      const oggiStr = ymdLocale(new Date());
-      // Una rata pianificata nel futuro e confermata oggi è un pagamento di oggi:
-      // con la data pianificata finirebbe nella cassa del mese (o dell'anno) sbagliato.
-      const futura = e0 && e0.data > oggiStr;
-      const annoPassato = e0 && modificaAnnoPassato(e0, { ...e0, previsionale: false, ...(futura ? { data: oggiStr } : {}) }, CAMPI_ANNO_ENTRATA);
-      if (!await chiedi('Confermi il versamento come effettivo? Verrà spostato dagli importi previsionali a quelli reali.'
-        + (annoPassato ? '\n\n' + MSG_ANNO_PASSATO : '')
-        + (futura ? '\nEra previsto per il ' + e0.data.split('-').reverse().join('/') + ': verrà registrato con la data di oggi. Per un\'altra data usa ✏️ Modifica.' : ''))) return;
-      const entrate = state.entrate.map(e => e.id===id ? {...e, previsionale:false, ...(futura ? { data: oggiStr } : {})} : e);
+      if (!e0) return;
+      const data = await chiediDataIncasso(e0);
+      if (!data) return;
+      const entrate = state.entrate.map(e => e.id===id ? {...e, previsionale:false, data} : e);
       save('cm_entrate', entrate);
       setState({entrate});
     };
@@ -1106,6 +1114,18 @@ function bindAzioniEntrate() {
   });
 }
 
+// Una rata prevista diventa cassa nel giorno in cui il pagamento è arrivato davvero, non in quello previsto:
+// incassata a gennaio, una rata di dicembre finiva nell'anno vecchio e la cassa non coincideva con la banca.
+// Restituisce la data, oppure null se si annulla.
+async function chiediDataIncasso(e) {
+  const oggi = ymdLocale(new Date());
+  const chi = state.condomini.find(c => c.id === e.condominoId);
+  const data = await chiediData((chi ? chi.nome + ', ' : '') + fmt(importoNum(e.importo)) + ', previsto per il ' + dataItaliana(e.data) + '.\nCon questa data il versamento entra nella cassa reale.',
+    { titolo: 'Quando è arrivato il pagamento?', etichetta: 'Data del pagamento', conferma: 'Valida', valore: oggi, max: oggi });
+  if (!data) return null;
+  return dataInAnnoPassato(data) && !await confermaAnnoPassato() ? null : data;
+}
+
 // Scheda versamento: versamento effettivo o rate previsionali. Chiamata da bindModal() (schede.js).
 function bindSchedaEntrate() {
   // Toggle effettivo/previsionale entrata
@@ -1126,6 +1146,13 @@ function bindSchedaEntrate() {
     tabEff.onclick  = () => setPrev(false);
     tabPrev.onclick = () => setPrev(true);
   }
+  // Rata prevista aperta con la matita: si può correggere lasciandola prevista (l'altro pulsante la valida).
+  const resta = document.getElementById('modal-salva-prevista');
+  if (resta) resta.onclick = () => unClicAllaVolta(resta, async () => {
+    const campo = document.getElementById('m-previsionale');
+    campo.value = '1';
+    try { await saveModal(); } finally { campo.value = '0'; }
+  });
   // Toggle rate aggiuntive (R3, R4)
   [2,3,4].forEach(i => {
     const btn = document.getElementById(`rata-toggle-${i}`);
@@ -1171,16 +1198,23 @@ async function salvaSchedaEntrata(m) {
       // ── MODIFICA / VALIDAZIONE singola ──────────────────────────────────
       const condoId  = parseInt(document.getElementById('m-condo-s')?.value);
       const importo  = document.getElementById('m-importo-s')?.value;
-      const data     = document.getElementById('m-data-s')?.value;
+      let data       = document.getElementById('m-data-s')?.value;
       const desc     = document.getElementById('m-desc-s')?.value?.trim();
       const cat      = document.getElementById('m-cat-s')?.value||'quote';
       if (!condoId || !importo || !data) { showErr('Compila tutti i campi obbligatori'); return; }
       // Un importo già salvato e lasciato com'è non blocca la modifica degli altri campi.
       if (!importoValido(importo) && String(m.data.importo ?? '') !== importo) { showErr(MSG_IMPORTO); return; }
-      // Validazione: rimane previsionale SOLO se il toggle è ancora su prev
+      if (m.data.previsionale && !previsionale) {
+        // Validazione: se la data è ancora quella prevista si chiede quando il pagamento è arrivato.
+        if (data === m.data.data) {
+          data = await chiediDataIncasso({ ...m.data, condominoId: condoId, importo });
+          if (!data) return;
+        } else if (data > ymdLocale(new Date())) { showErr('Un pagamento arrivato non può avere una data futura. Se deve ancora arrivare usa "Salva, resta prevista".'); return; }
+        else if (dataInAnnoPassato(data) && !await confermaAnnoPassato()) return;
+      }
       // Anno già passato (QA-CONS-029): nessun blocco, ma si conferma prima di salvare.
       const aggiornato = { ...m.data, condominoId:condoId, importo, data, previsionale: m.data.previsionale ? previsionale : false };
-      if (modificaAnnoPassato(m.data, aggiornato, CAMPI_ANNO_ENTRATA) && !await confermaAnnoPassato()) return;
+      if (aggiornato.previsionale === !!m.data.previsionale && modificaAnnoPassato(m.data, aggiornato, CAMPI_ANNO_ENTRATA) && !await confermaAnnoPassato()) return;
       const entrate = state.entrate.map(e => e.id===m.data.id
         ? {...e, condominoId:condoId, importo, data, descrizione:desc, categoria:cat, previsionale: m.data.previsionale ? previsionale : false}
         : e);

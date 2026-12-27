@@ -92,3 +92,60 @@ test('Prepara preventivo: bozza salvata, PDF, conferma e spese visibili solo dop
   await expect(page.locator('body')).toContainText('niente da creare');
   expect(problemi).toEqual([]);
 });
+
+test('Conferma da due dispositivi, o senza linea: le spese non si creano due volte', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const problemi = sorveglia(page);
+  const titolo = 'Grondaie di prova ' + Date.now();
+  const apri = async (p) => {
+    await vaiA(p, 'bilancio');
+    await p.locator('#btn-prepara-preventivo').click();
+    await expect(p.locator('#pv-base')).toBeVisible();
+    await p.locator('#pv-anno').selectOption(String(new Date().getFullYear() + 1));
+    await expect(p.locator('#pv-base')).toBeVisible();
+  };
+  const crea = (p) => p.getByRole('dialog').getByRole('button', { name: 'Crea le spese', exact: true });
+  const quante = (p) => p.evaluate((t) => state.spese.filter((s) => s.titolo === t).length, titolo);
+  await accedi(page, 'admin1@qa.test');
+  await apri(page);
+  await page.locator('[data-pv-aggiungi="straordinaria"]').click();
+  const riga = page.locator('[data-prev-riga]').filter({ has: page.locator('[data-pv="titolo"]') }).last();
+  await riga.locator('[data-pv="titolo"]').fill(titolo);
+  await riga.locator('[data-pv="importo"]').fill('300');
+  await page.locator('#pv-salva').click();
+  await expect(page.locator('body')).toContainText('Bozza salvata');
+
+  // La linea cade mentre la finestra di conferma è aperta: non nasce nulla.
+  await page.locator('#pv-conferma').click();
+  await expect(crea(page)).toBeVisible();
+  await page.context().setOffline(true);
+  await crea(page).click();
+  await expect(page.locator('body')).toContainText('non creo nulla', { timeout: 30_000 });
+  expect(await quante(page)).toBe(0);
+  await page.context().setOffline(false);
+  await page.reload();
+  await apri(page);
+
+  // Finestra aperta qui, intanto conferma un altro dispositivo.
+  await page.locator('#pv-conferma').click();
+  await expect(crea(page)).toBeVisible();
+  const contesto = await browser.newContext();
+  const altro = await contesto.newPage();
+  await accedi(altro, 'admin1@qa.test');
+  await apri(altro);
+  await altro.locator('#pv-conferma').click();
+  await crea(altro).click();
+  await expect(altro.locator('body')).toContainText('confermato: create');
+  await expect.poll(() => altro.evaluate(() => salvataggiInCorso())).toBe(0);
+  await crea(page).click();
+  await expect(page.locator('body')).toContainText('Nel frattempo');
+  expect(await quante(page)).toBe(0);
+
+  // Anche se i due controlli passassero insieme, il numero è lo stesso e il server ne accetta una sola.
+  const spesa = await altro.evaluate((t) => state.spese.find((s) => s.titolo === t), titolo);
+  expect(await page.evaluate((s) => fbSaveKey('cm_spese', [...state.spese, s]), spesa)).toBe(false);
+  await altro.reload();
+  await expect.poll(() => quante(altro)).toBe(1);
+  await contesto.close();
+  expect(problemi).toEqual([]);
+});

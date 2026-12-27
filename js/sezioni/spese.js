@@ -600,9 +600,10 @@ function renderModalSpesa(d) {
 
         <div class="field">
           <label for="m-delibera-rif">Delibera di riferimento (lavori straordinari)</label>
+          <!-- La delibera già collegata resta in elenco qualunque sia il suo stato: altrimenti salvando la spesa si perdeva. -->
           <select id="m-delibera-rif">
             <option value="">— Nessuna —</option>
-            ${getDelibereVisibili().filter(x => !x.stato || x.stato === 'approvata').slice().sort((a, b) => String(b.dataApprovazione).localeCompare(String(a.dataApprovazione)))
+            ${getDelibereVisibili().filter(x => !x.stato || x.stato === 'approvata' || String(x.id) === String(d?.delibereRifId)).slice().sort((a, b) => String(b.dataApprovazione).localeCompare(String(a.dataApprovazione)))
               .map(x => `<option value="${esc(x.id)}" ${String(d?.delibereRifId) === String(x.id) ? 'selected' : ''}>${esc(dataItaliana(x.dataApprovazione))} — ${esc(x.descrizioneSintetica || 'Delibera')}</option>`).join('')}
           </select>
           <p class="hint">Dal 2027, un lavoro straordinario è di chi era proprietario alla data della delibera che approva intervento, impresa e prezzo, anche se il lavoro e le rate arrivano dopo una vendita.</p>
