@@ -185,6 +185,8 @@ nav .section-label { padding: .75rem 1.25rem .35rem; letter-spacing: .06em; }
 @media (max-width: 480px) { .dialogo-piede .btn { flex: 1; } }
 
 /* --- AVVISI IN BASSO (js/core/dialoghi.js) --- */
+.striscia-linea { position: fixed; z-index: 2900; top: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); padding: 8px 14px; border-radius: 10px; background: #7c2d12; color: #fff; font-size: 13px; line-height: 1.4; text-align: center; pointer-events: none; }
+.striscia-linea[hidden] { display: none; }
 .avvisi { position: fixed; z-index: 3000; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
 .avviso { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px 12px 14px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); font-size: 14px; line-height: 1.45; animation: avviso-entra .18s ease-out; }
 .avviso.uscita { opacity: 0; transform: translateY(6px); transition: opacity .18s, transform .18s; }

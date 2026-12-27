@@ -277,13 +277,13 @@ function disegnaMillesimi() {
     if (b.tabelle.some(t => !t.nome)) return errore('Ogni tabella deve avere un nome.');
     const sbagliate = b.tabelle.filter(t => Math.abs(totaleTabella(t) - 1000) >= 0.0005);
     if (b.attivo && sbagliate.length && !await chiedi(`Il totale non è 1000 in: ${sbagliate.map(t => t.nome + ' (' + fmtMill(totaleTabella(t)) + ')').join(', ')}. Le quote si calcolano comunque in proporzione. Salvare lo stesso?`, { titolo: 'Totale diverso da 1000', conferma: 'Salva lo stesso', pericolo: false })) return;
-    const { db, doc, setDoc, serverTimestamp, auth } = window._fb;
+    const { serverTimestamp, auth } = window._fb;
     const dati = { attivo: b.attivo, dal: b.dal || '', tabelle: b.tabelle, categorie: b.categorie, aggiornatoDa: auth.currentUser?.uid, aggiornatoIl: serverTimestamp() };
     try {
       // QA-CONS-010: se un altro ha salvato dopo che hai aperto la scheda, non si sovrascrive in silenzio.
       const ed = state.edificioAttivo;
       if (await impostazioneCambiataAltrove(ed, 'millesimi', b.__ver, 'Tabelle millesimali', ricaricaMillesimi)) return;
-      await setDoc(doc(db, 'buildings', String(state.edificioAttivo), 'impostazioni', 'millesimi'), dati);
+      await scriviImpostazione(ed, 'millesimi', dati, b.__ver);
       _millesimi[state.edificioAttivo] = { ...dati };
       _bozzaMill = null;
       avvisa(b.attivo ? `✅ Millesimi salvati: valgono per le spese dal ${dataPdf(b.dal)}.` : '✅ Millesimi salvati (non attivi: le spese si dividono come prima).');

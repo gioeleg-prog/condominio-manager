@@ -270,13 +270,13 @@ async function salvaBozzaPrev(campi) {
   const p = _prev, ed = state.edificioAttivo;
   if (!p?.caricata || p.di !== chiPrev(p.anno)) return false;
   if (!p.sporca && !campi) return true;
-  const { db, doc, setDoc, serverTimestamp, auth } = window._fb;
+  const { serverTimestamp, auth } = window._fb;
   try {
     if (await impostazioneCambiataAltrove(ed, nomeBozza(p.anno), p.firma, 'Bozza del preventivo ' + p.anno,
       (dati, firma) => { p.b = leggiBozzaPrev(p.anno, dati); p.firma = firma; p.sporca = false; render(); })) return false;
     const b = { ...p.b, ...campi };
     const inviata = JSON.stringify(p.b);
-    await setDoc(doc(db, 'buildings', String(ed), 'impostazioni', nomeBozza(p.anno)), { ...b, aggiornatoDa: auth.currentUser?.uid, aggiornatoIl: serverTimestamp() });
+    await scriviImpostazione(ed, nomeBozza(p.anno), { ...b, aggiornatoDa: auth.currentUser?.uid, aggiornatoIl: serverTimestamp() }, p.firma);
     p.sporca = JSON.stringify(p.b) !== inviata; // scritto altro mentre salvava
     p.b = { ...p.b, ...campi };
     try { p.firma = (await leggiImpostazione(ed, nomeBozza(p.anno))).firma; } catch (e) { p.firma = undefined; }

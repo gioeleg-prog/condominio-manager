@@ -31,6 +31,8 @@ const GUIDA = {
       '<b>Previsionale</b>: importo stimato, non ancora pagato. <b>Definitiva</b>: spesa con l\'importo reale.',
       '<b>Riporto da anni precedenti</b>: il saldo che arriva dagli anni passati.',
       '<b>Riserva bassa</b>: la cassa scende sotto metà della spesa media di un mese.',
+      '<b>Senza linea</b>: compare una striscia in alto. Le modifiche appena salvate restano in attesa e partono da sole quando torna la connessione: non chiudere la pagina finché la striscia non sparisce. Se intanto un altro ha cambiato la stessa voce, vince la sua e l\'app te lo dice.',
+      '<b>Allegati</b>: mentre un file si carica il pulsante per salvare è bloccato e dice "Caricamento del file…".',
     ],
   },
   spese: {

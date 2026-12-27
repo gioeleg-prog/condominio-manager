@@ -189,14 +189,24 @@ describe('UNIT — saldo e riporto (getSaldoRiporto)', () => {
 
 // Privacy (decisione del 2026-10-15): al salvataggio email e telefono vanno in
 // buildings/{b}/contatti/{id}, mai nel record del condomino (js/core/dati.js).
+// Le simulazioni descrivono letture (getDoc) e scritture (writeBatch, setDoc): qui diventano la transazione usata dall'app.
+const conTransazione = (fb) => ({ getDocFromServer: (ref) => fb.getDoc(ref),
+  runTransaction: async (_db, fn) => {
+    if (!fb.writeBatch) return fn({ get: (ref) => fb.getDoc(ref), set: (ref, dati, opts) => fb.setDoc(ref, dati, opts) });
+    let b = null;
+    const batch = () => (b = b || fb.writeBatch());
+    const esito = await fn({ get: (ref) => fb.getDoc(ref), set: (ref, dati, opts) => batch().set(ref, dati, opts) });
+    if (b) await b.commit();
+    return esito;
+  }, ...Object.fromEntries(Object.entries(fb).filter(([, v]) => v !== undefined)) });
 describe('UNIT — contatti dei condomini separati al salvataggio', () => {
   function conFirebase() {
     const app = loadApp();
     const scritte = [];
     const doc = (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] });
-    app._fb = { auth: { currentUser: { uid: 'u' } }, db: {}, doc, serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI',
+    app._fb = conTransazione({ auth: { currentUser: { uid: 'u' } }, db: {}, doc, serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI',
       writeBatch: () => ({ set: (ref, data, opts) => scritte.push({ path: ref.path, data, merge: !!opts }), commit: async () => {} }),
-      getDoc: async () => ({ exists: () => false }) };
+      getDoc: async () => ({ exists: () => false }) });
     app.__set('state', { ...app.__get('state'), edificioAttivo: 1 });
     return { app, scritte };
   }
@@ -1250,9 +1260,9 @@ describe('UNIT — WhatsApp ai condomini (link "Apri in WhatsApp")', () => {
   it('il cellulare finisce nei contatti, mai nel record del condomino', async () => {
     const app = base();
     const scritte = [];
-    app._fb = { auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
+    app._fb = conTransazione({ auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
       serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI', getDoc: async () => ({ exists: () => false }),
-      writeBatch: () => ({ set: (ref, data, opts) => scritte.push({ path: ref.path, data, merge: !!opts }), commit: async () => {} }) };
+      writeBatch: () => ({ set: (ref, data, opts) => scritte.push({ path: ref.path, data, merge: !!opts }), commit: async () => {} }) });
     app.setServerSnap('cm_condomini', []);
     await app.saveRecords('cm_condomini', [{ id: 7, nome: 'Eva', appartamento: 'Int. 5', edificioId: 1, telefono: '333 000 1111', whatsappNotifiche: false }]);
     const m = scritte.find((s) => s.path === 'buildings/1/members/7');
@@ -1718,18 +1728,18 @@ describe('UNIT — retest regole: ricorrenze, quote fuori scala, lucchetti, spes
 // Consolidato L2 (2026-10-24): salvataggi in coda dopo un rifiuto, subentro e svuotamento
 // che annunciano il successo solo dopo la conferma (QA-CONS-004, QA-CONS-003).
 describe('UNIT — salvataggi: coda dopo un rifiuto, subentro e reset a conferma avvenuta (consolidato L2)', () => {
-  const offline = async () => { const e = new Error('offline'); e.code = 'unavailable'; throw e; };
+  const offline = async () => { const e = new Error('guasto'); e.code = 'internal'; throw e; }; // la linea che cade ha i suoi test (salvataggi e linea)
   it('QA-CONS-004: un salvataggio fallito con altri in coda non riporta indietro lo schermo e il successivo non annulla né cancella', async () => {
     const app = loadApp();
     app.render = () => {}; // niente pagina in questa sandbox
     const scritte = [];
     let chiamate = 0;
     const snapVer = { exists: () => true, data: () => ({ _updatedAt: { toMillis: () => 1 } }) };
-    app._fb = { auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
+    app._fb = conTransazione({ auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
       serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI',
       // il primo controllo di versione fallisce (rete), i successivi riescono
       getDoc: async () => { if (++chiamate === 1) return offline(); return snapVer; },
-      writeBatch: () => ({ set: (ref, data, opts) => scritte.push({ path: ref.path, data, merge: !!opts }), commit: async () => {} }) };
+      writeBatch: () => ({ set: (ref, data, opts) => scritte.push({ path: ref.path, data, merge: !!opts }), commit: async () => {} }) });
     const X0 = { id: 1, titolo: 'Luce', preventivo: '100', edificioId: 1 };
     const Y0 = { id: 2, titolo: 'Acqua', preventivo: '50', edificioId: 1 };
     const X1 = { ...X0, preventivo: '120' };
@@ -1755,8 +1765,8 @@ describe('UNIT — salvataggi: coda dopo un rifiuto, subentro e reset a conferma
   it('QA-CONS-004: se anche l\'ultimo salvataggio della coda fallisce, si torna all\'ultimo stato confermato', async () => {
     const app = loadApp();
     app.render = () => {};
-    app._fb = { auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
-      serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI', getDoc: offline, writeBatch: () => ({ set() {}, commit: async () => {} }) };
+    app._fb = conTransazione({ auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
+      serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI', getDoc: offline, writeBatch: () => ({ set() {}, commit: async () => {} }) });
     const X0 = { id: 1, titolo: 'Luce', preventivo: '100', edificioId: 1 };
     app.__set('state', { ...app.__get('state'), edificioAttivo: 1, spese: [{ ...X0, preventivo: '120' }] });
     app.setServerSnap('cm_spese', [X0]);
@@ -2673,7 +2683,7 @@ describe('UNIT — QA-CONS-027: allegati delle occorrenze ricorrenti', () => {
 
 describe('UNIT — QA-CONS-010: impostazioni per edificio riviste dal server prima di salvare', () => {
   const snapDi = (ms, extra = {}) => ({ exists: () => ms !== null, data: () => (ms === null ? undefined : { ...extra, aggiornatoIl: { toMillis: () => ms } }) });
-  const fbCon = (lettura, scritture = []) => ({
+  const fbCon = (lettura, scritture = []) => conTransazione({
     auth: { currentUser: { uid: 'u' } }, db: {}, serverTimestamp: () => 'ORA',
     doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
     getDoc: async (ref) => lettura(ref), setDoc: async (ref, dati) => { scritture.push({ path: ref.path, dati }); },
@@ -3286,7 +3296,7 @@ describe('UNIT — lotto B: data di ingresso, serie con importo vecchio, tipi di
       const app = prepara(scheda({ canEdit: true, appartamento: 'Int. 9' }, 4242));
       await app.rinfrescaVersione('cm_condomini', { id: 103, edificioId: 1 });
       assert.strictEqual(app.__get('_versioni').cm_condomini.get('buildings/1/members/103'), 1111, 'la modifica di un altro è stata assorbita');
-      await assert.rejects(() => app.controllaConflitti('cm_condomini', [[{ path: 'buildings/1/members/103' }, {}, { merge: true }]]), (e) => e.code === 'conflitto');
+      await assert.rejects(() => app.controllaConflitti('cm_condomini', [[{ path: 'buildings/1/members/103' }, {}, { merge: true }]], app._fb.getDoc), (e) => e.code === 'conflitto');
     });
     it('anche un campo aggiunto o tolto da un altro, o un record archiviato/cancellato, non viene assorbito', async () => {
       for (const extra of [{ dataUscita: '2026-12-01' }, { nome: undefined }, { _deleted: true }]) {
@@ -3742,7 +3752,7 @@ describe('UNIT — date dei record non si stampano senza escape (audit 2026-10-3
 });
 
 describe('UNIT — operazioni massive e profilo (audit avversario regole 2026-10-31)', () => {
-  const fbBatch = (batch) => ({ auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
+  const fbBatch = (batch) => conTransazione({ auth: { currentUser: { uid: 'u' } }, db: {}, doc: (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] }),
     serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI', getDoc: async () => { throw new Error('no'); },
     writeBatch: () => { const n = { sets: 0 }; batch.push(n); return { set: () => { n.sets++; }, commit: async () => { n.fatto = true; } }; } });
   const molte = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, titolo: 'S' + i, preventivo: '10', edificioId: 1 }));
@@ -3800,7 +3810,7 @@ describe('UNIT — operazioni massive e profilo (audit avversario regole 2026-10
       const app = loadApp();
       const batch = [];
       app.render = () => {};
-      app._fb = { ...fbBatch(batch), writeBatch: () => { const n = { sets: 0 }; batch.push(n); return { set: () => { n.sets++; }, commit: async () => { await commit(n, batch); n.fatto = true; } }; } };
+      app._fb = conTransazione({ ...fbBatch(batch), runTransaction: undefined, writeBatch: () => { const n = { sets: 0 }; batch.push(n); return { set: () => { n.sets++; }, commit: async () => { await commit(n, batch); n.fatto = true; } }; } });
       app.__set('state', { ...app.__get('state'), edificioAttivo: 1, spese: [] });
       app.setServerSnap('cm_spese', []);
       app.__get('_versioni').cm_spese = new Map();
@@ -4501,6 +4511,47 @@ describe('UNIT — piano rate: quanto manca davvero', () => {
     [400, 500, 500, 0, 100].forEach((q, i) => assert.ok(Math.abs(esiti[0][i] - q) <= 0.03, i + ': ' + esiti[0][i]));
     assert.strictEqual(esiti[0][5], 'Anna 100');
     assert.deepStrictEqual(esiti[1], esiti[0]);
+  });
+});
+
+describe('UNIT — salvataggi e linea che cade (audit 2026-12-26)', () => {
+  const caduta = () => Object.assign(new Error('giù'), { code: 'unavailable' });
+  const app0 = () => { const app = loadApp(); app.setTimeout = (f, ms) => setTimeout(f, ms > 100 ? 1 : ms); return app; };
+  it('conLinea(): riprova finché la linea torna, senza ripetere un salvataggio già arrivato', async () => {
+    const app = app0();
+    let giri = 0;
+    assert.strictEqual(await app.conLinea(async () => { if (++giri < 3) throw caduta(); return 'fatto'; }), 'fatto');
+    assert.strictEqual(giri, 3);
+    giri = 0;
+    await app.conLinea(async () => { giri++; throw caduta(); }, async () => true);
+    assert.strictEqual(giri, 1, 'arrivato al primo tentativo: non va riscritto');
+  });
+  it('conLinea(): un rifiuto vero resta un rifiuto; uno falso (era già salvato) no', async () => {
+    const app = app0();
+    const no = async () => { throw Object.assign(new Error('no'), { code: 'permission-denied' }); };
+    await assert.rejects(() => app.conLinea(no, async () => false), /no/);
+    await app.conLinea(no, async () => true);
+  });
+  it('scritturaPresente(): riconosce la propria scrittura, non quella di un altro', () => {
+    const app = app0();
+    app._fb = { deleteField: () => 'TOGLI' };
+    const mia = { titolo: 'A', nota: 'TOGLI', _updatedBy: 'u', _deleted: false };
+    assert.strictEqual(app.scritturaPresente({ titolo: 'A', altro: 1, _updatedBy: 'u' }, mia), true);
+    for (const cur of [null, { titolo: 'A', _updatedBy: 'x' }, { titolo: 'B', _updatedBy: 'u' }, { titolo: 'A', nota: 'c', _updatedBy: 'u' }, { titolo: 'A', _updatedBy: 'u', _deleted: true }]) assert.strictEqual(app.scritturaPresente(cur, mia), false, JSON.stringify(cur));
+  });
+  it('scriviImpostazione(): se un altro ha salvato in quell\'istante si ferma; senza linea lo dice in italiano', async () => {
+    const app = app0();
+    const scritte = [];
+    const doc = (ms) => ({ exists: () => true, data: () => ({ aggiornatoIl: { toMillis: () => ms }, aggiornatoDa: 'altro' }) });
+    const fb = (get) => ({ db: {}, doc: (_d, ...p) => ({ path: p.join('/') }), getDocFromServer: get, runTransaction: async (_d, f) => f({ get, set: (r, d) => scritte.push(d) }) });
+    app._fb = fb(async () => doc(9));
+    await assert.rejects(() => app.scriviImpostazione(1, 'email', { aggiornatoDa: 'u' }, 'v5'), /altra persona/);
+    assert.strictEqual(scritte.length, 0);
+    await app.scriviImpostazione(1, 'email', { aggiornatoDa: 'u' }, 'v9');
+    assert.strictEqual(scritte.length, 1);
+    app._fb = fb(async () => { throw caduta(); });
+    await assert.rejects(() => app.scriviImpostazione(1, 'email', { aggiornatoDa: 'u' }, 'v9'), /connessione è caduta/);
+    await assert.rejects(() => app.impostazioneCambiataAltrove(1, 'email', 'v9', 'Email', () => {}), /manca la connessione/);
   });
 });
 
