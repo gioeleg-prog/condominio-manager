@@ -346,7 +346,7 @@ function disegnaImpostazioniWa() {
     b.onclick = () => { const t = document.getElementById('wa-mod-' + b.dataset.waRipristina); if (t) t.value = EVENTI_WA[b.dataset.waRipristina].modello; };
   });
   document.getElementById('btn-wa-salva').onclick = async () => {
-    const { db, doc, setDoc, serverTimestamp } = window._fb;
+    const { serverTimestamp } = window._fb;
     const modelli = {};
     // Si salva solo il testo cambiato: quello predefinito resta aggiornabile con l'app.
     Object.entries(EVENTI_WA).forEach(([k, ev]) => {
@@ -360,7 +360,7 @@ function disegnaImpostazioniWa() {
       // QA-CONS-010: se un altro ha salvato dopo che hai aperto la scheda, non si sovrascrive in silenzio.
       if (await impostazioneCambiataAltrove(edificioWa(), 'whatsapp', _impWaVer, 'WhatsApp',
         (d, firma) => { _impWa = d || {}; _impWaDi = chiWa(); _impWaVer = firma; disegnaImpostazioniWa(); })) return;
-      await setDoc(doc(db, 'buildings', String(edificioWa()), 'impostazioni', 'whatsapp'), dati);
+      await scriviImpostazione(edificioWa(), 'whatsapp', dati, _impWaVer);
       _impWa = dati; _impWaDi = chiWa();
       // La versione appena scritta è la nuova base: un secondo Salva non deve risultare un conflitto.
       try { _impWaVer = (await leggiImpostazione(edificioWa(), 'whatsapp')).firma; } catch (e) { _impWaVer = undefined; }

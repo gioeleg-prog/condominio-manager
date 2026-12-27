@@ -17,7 +17,7 @@
   .sidebar, .sidebar-overlay, .topbar, .bottom-nav, .mobile-profile-menu,
   button, .btn, a.btn, select, .btn-guida, .tema-switch,
   .filtro-anni, .cf-comandi, .search-bar, .no-stampa,
-  .guida-sfondo, .guida-pannello, .avvisi, dialog, .modal-overlay { display: none !important; }
+  .guida-sfondo, .guida-pannello, .avvisi, .striscia-linea, dialog, .modal-overlay { display: none !important; }
 
   /* Tutta la larghezza del foglio, niente scorrimento */
   .main { margin-left: 0 !important; overflow: visible !important; min-height: 0 !important; }

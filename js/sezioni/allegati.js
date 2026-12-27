@@ -150,16 +150,41 @@ const MAX_ALLEGATI = 10;
 // invece di essere incorporati come Base64 nel blob Firestore appdata/cm_spese —
 // quel blob è un unico documento condiviso da tutti gli edifici (limite 1MB) e ogni
 // save() lo riscriveva per intero, allegati compresi.
+// Mentre un file sale la scheda non si salva (punto 147): nascerebbe senza il file, che poi finiva nella scheda
+// aperta dopo. Se intanto la scheda viene chiusa, i file arrivati si cancellano.
 async function handleFilesDrop(files) {
+  if (_caricamentiInCorso) { avvisa('Aspetta la fine del caricamento in corso, poi aggiungi altri file.'); return; }
+  const scheda = state.modal;
+  _caricamentiInCorso++;
+  mostraCaricamento(true);
+  try {
+    const added = await segnalaSeLenta(caricaFile(files, scheda, state.edificioAttivo));
+    if (state.modal === scheda) { state.pendingFiles = [...state.pendingFiles, ...added]; renderPendingFiles(); }
+    else cancellaFileCaricati(added);
+  } finally {
+    _caricamentiInCorso--;
+    mostraCaricamento(false);
+    aggiornaStriscia();
+  }
+}
+const PULSANTI_SALVA = '#modal-overlay .modal-footer .btn-primary';
+function mostraCaricamento(si) {
+  document.querySelectorAll(PULSANTI_SALVA).forEach(b => {
+    if (si && !b.disabled) { b.disabled = true; b.dataset.testo = b.innerHTML; b.textContent = '⏳ Caricamento del file…'; }
+    else if (!si && b.dataset.testo) { b.innerHTML = b.dataset.testo; delete b.dataset.testo; b.disabled = false; }
+  });
+}
+// Scheda e condominio sono quelli del momento della scelta, anche se nel frattempo si cambia pagina.
+async function caricaFile(files, scheda, edificio) {
   // Pagina Documenti: spazio separato (documenti/), un file solo, che nasce chiuso ai condomini.
-  const perDocumento = state.modal?.type === 'documento';
+  const perDocumento = scheda?.type === 'documento';
   const MAX = perDocumento ? DOC_MAX_BYTE : 5 * 1024 * 1024; // per file (rispecchia il limite di storage.rules)
   if (perDocumento && (state.pendingFiles.length || files.length > 1)) {
     avvisa(state.pendingFiles.length ? 'C\'è già un file: toglilo con 🗑 per sceglierne un altro.' : 'Scegli un solo file per documento.');
-    return;
+    return [];
   }
   const added = [];
-  const giaPresenti = (state.modal?.data?.allegati || []).length + state.pendingFiles.length;
+  const giaPresenti = (scheda?.data?.allegati || []).length + state.pendingFiles.length;
   for (const file of Array.from(files)) {
     if (giaPresenti + added.length >= MAX_ALLEGATI) {
       avvisa(`Si possono allegare al massimo ${MAX_ALLEGATI} file per scheda: "${file.name}" e gli eventuali successivi non sono stati aggiunti.`);
@@ -169,10 +194,10 @@ async function handleFilesDrop(files) {
     const id = newId();
     try {
       const { storage, ref, uploadBytes } = window._fb;
-      const storagePath = `buildings/${state.edificioAttivo}/${perDocumento ? 'documenti' : 'allegati'}/${id}_${file.name}`;
+      const storagePath = `buildings/${edificio}/${perDocumento ? 'documenti' : 'allegati'}/${id}_${file.name}`;
       const fileRef = ref(storage, storagePath);
       await uploadBytes(fileRef, file, { contentType: file.type || 'application/octet-stream', ...(perDocumento ? { customMetadata: { condiviso: 'no' } }
-        : state.modal?.type === 'spesa' ? { customMetadata: { contabile: 'si' } } : {}) }); // il segno serve alle storage.rules: chi ha "Modifica" cancella solo questi
+        : scheda?.type === 'spesa' ? { customMetadata: { contabile: 'si' } } : {}) }); // il segno serve alle storage.rules: chi ha "Modifica" cancella solo questi
       // Non salviamo un URL pubblico: getDownloadURL() incorpora un token che
       // funziona per chiunque lo possieda, bypassando le storage.rules. I byte si
       // recuperano on-demand con l'SDK autenticato (getBytes), che le rispetta.
@@ -187,8 +212,7 @@ async function handleFilesDrop(files) {
       avvisa(`Impossibile allegare "${file.name}": ` + motivo);
     }
   }
-  state.pendingFiles = [...state.pendingFiles, ...added];
-  renderPendingFiles();
+  return added;
 }
 
 function renderPendingFiles() {
@@ -262,9 +286,12 @@ function allegatoRiferito(storagePath, sostituzioni = {}) {
 function scartaFilePendenti() {
   const daScartare = (state.pendingFiles || []).filter(f => f.storagePath && !allegatoRiferito(f.storagePath));
   state.pendingFiles = [];
-  if (!daScartare.length || !window._fb?.deleteObject) return;
+  cancellaFileCaricati(daScartare);
+}
+function cancellaFileCaricati(files) {
+  if (!files.length || !window._fb?.deleteObject) return;
   const { storage, ref, deleteObject } = window._fb;
-  daScartare.forEach(f => { deleteObject(ref(storage, f.storagePath)).catch(err => console.warn('deleteObject (scheda chiusa):', err.code || err.message)); });
+  files.forEach(f => { deleteObject(ref(storage, f.storagePath)).catch(err => console.warn('deleteObject (scheda chiusa):', err.code || err.message)); });
 }
 
 function bindAllegatiInTable(sources) {
@@ -352,7 +379,7 @@ function bindAllegatiInTable(sources) {
         // Scheda aperta: si aggiorna lo stato senza ridisegnarla (le modifiche
         // non ancora salvate nei campi restano) e si toglie solo la riga.
         state[src.stateKey] = nuoviRecords;
-        state.modal = { ...state.modal, data: { ...md, allegati: md.allegati.filter(a => a.id !== id) } };
+        state.modal.data = { ...md, allegati: md.allegati.filter(a => a.id !== id) }; // stessa scheda: un caricamento in corso la riconosce
         // Tutte le righe di questo allegato (es. nei verbali compare sia nella
         // scheda sia nella lista dietro).
         document.querySelectorAll('[data-del-allegato]').forEach(b => {

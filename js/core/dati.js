@@ -117,7 +117,104 @@ const _inCoda = {};
 let _salvataggiInCorso = 0;
 function salvataggiInCorso() { return _salvataggiInCorso; }
 if (typeof window !== 'undefined' && window.addEventListener) {
-  window.addEventListener('beforeunload', (e) => { if (_salvataggiInCorso > 0) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (_salvataggiInCorso > 0 || _caricamentiInCorso > 0) { e.preventDefault(); e.returnValue = ''; } });
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Linea che cade (audit 2026-12-26)
+// Un salvataggio passa da una transazione, che confronta e scrive in un colpo solo SUL SERVER: senza linea non
+// parte, quindi non può sovrascrivere più tardi il lavoro di un altro. Aspetta la connessione e riprova da solo;
+// intanto una striscia in alto dice che la modifica non è ancora salvata.
+// ═══════════════════════════════════════════════════════════════
+let _caricamentiInCorso = 0;   // file che stanno salendo (allegati.js)
+let _lineaCaduta = false;      // l'ultimo tentativo non ha raggiunto il server
+let _lenti = 0;                // operazioni aperte da più di ATTESA_LENTA
+const ATTESA_LENTA = 6000, RIPROVA_LINEA = 5000;
+const senzaLinea = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+const erroreDiLinea = (e) => /(^|\/)(unavailable|deadline-exceeded)$/.test((e && e.code) || '');
+
+function testoStriscia() {
+  const n = _salvataggiInCorso, sospeso = n + _caricamentiInCorso;
+  if (senzaLinea() || (_lineaCaduta && sospeso)) {
+    if (n) return '📡 Senza linea: ' + (n === 1 ? 'l\'ultima modifica non è ancora salvata' : n + ' modifiche non sono ancora salvate') + '. Non chiudere la pagina: si salva da sé quando torna la connessione.';
+    if (sospeso) return '📡 Senza linea: il file non è ancora caricato. Non chiudere la pagina.';
+    return '📡 Senza linea: puoi consultare i dati già aperti. Le modifiche si salveranno solo quando torna la connessione.';
+  }
+  return sospeso && _lenti ? '⏳ Connessione lenta: ' + (n ? 'salvataggio' : 'caricamento del file') + ' in corso, non chiudere la pagina.' : '';
+}
+function aggiornaStriscia() {
+  if (typeof document === 'undefined' || !document.body || !document.body.prepend) return;
+  let el = document.getElementById('striscia-linea');
+  const t = testoStriscia();
+  if (!el) {
+    if (!t) return;
+    el = document.createElement('div');
+    el.id = 'striscia-linea'; el.className = 'striscia-linea';
+    el.setAttribute('role', 'status');
+    document.body.prepend(el);
+  }
+  if (el.textContent !== t) el.textContent = t;
+  el.hidden = !t;
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('offline', aggiornaStriscia);
+  window.addEventListener('online', () => { _lineaCaduta = false; aggiornaStriscia(); });
+}
+// Segue un'operazione lunga: dopo qualche secondo la striscia lo dice.
+function segnalaSeLenta(p) {
+  let lenta = false;
+  const t = setTimeout(() => { lenta = true; _lenti++; aggiornaStriscia(); }, ATTESA_LENTA);
+  if (senzaLinea()) aggiornaStriscia();
+  return p.finally(() => { clearTimeout(t); if (lenta) _lenti--; });
+}
+// Si sveglia appena torna la linea, e comunque ogni pochi secondi (il telefono non sempre lo dice).
+function attesaLinea() {
+  _lineaCaduta = true; aggiornaStriscia();
+  return new Promise(ok => {
+    const fine = () => { clearTimeout(t); window.removeEventListener('online', fine); ok(); };
+    const t = setTimeout(fine, RIPROVA_LINEA);
+    window.addEventListener('online', fine);
+  });
+}
+// Esegue `azione` riprovando finché la linea non torna. giaFatta() dice se il tentativo precedente era in realtà
+// arrivato (la linea è caduta dopo il salvataggio, prima della risposta): senza, si dichiarava un rifiuto falso.
+async function conLinea(azione, giaFatta = async () => false) {
+  let tentata = false;
+  for (;;) {
+    try {
+      if (senzaLinea()) throw Object.assign(new Error('Manca la connessione.'), { code: 'unavailable' });
+      if (tentata && await giaFatta()) { _lineaCaduta = false; return undefined; }
+      tentata = true;
+      const r = await azione();
+      _lineaCaduta = false;
+      return r;
+    } catch (e) {
+      if (erroreDiLinea(e)) { await attesaLinea(); continue; }
+      _lineaCaduta = false;
+      // La libreria riprova da sola: un rifiuto può essere il secondo giro di un salvataggio già riuscito.
+      let fatta = false;
+      try { fatta = await giaFatta(); } catch (x) { if (erroreDiLinea(x)) { await attesaLinea(); continue; } }
+      if (fatta) return undefined;
+      throw e;
+    }
+  }
+}
+// Il documento sul server contiene già questa scrittura, fatta da questo utente?
+function scritturaPresente(cur, data) {
+  if (!cur || cur._updatedBy !== data._updatedBy) return false;
+  if (data._deleted === true) return cur._deleted === true;
+  if (cur._deleted) return false;
+  const via = window._fb.deleteField();
+  const tolto = (v) => v === via || !!(v && typeof v.isEqual === 'function' && v.isEqual(via));
+  return Object.keys(data).every(k => k.startsWith('_') || (tolto(data[k]) ? !(k in cur) : stableStringify(cur[k]) === stableStringify(data[k])));
+}
+async function scrittureGiaFatte(writes) {
+  const { getDocFromServer } = window._fb;
+  const esiti = await Promise.all(writes.map(async ([ref, data]) => {
+    try { const s = await getDocFromServer(ref); return s.exists() && scritturaPresente(s.data(), data); }
+    catch (e) { if (erroreDiLinea(e)) throw e; return false; } // un documento che non esiste può risultare vietato
+  }));
+  return esiti.length > 0 && esiti.every(Boolean);
 }
 
 // opz.aBlocchi: solo per il ripristino da backup (vedi saveRecords).
@@ -126,7 +223,7 @@ function fbSaveKey(key, val, opz = {}) {
   _salvataggiInCorso++;
   _inCoda[key] = (_inCoda[key] || 0) + 1;
   const run = () => fbSaveKeyNow(key, val, opz);
-  const p = (_saveQueue[key] || Promise.resolve()).then(run, run).finally(() => { _salvataggiInCorso--; _inCoda[key]--; });
+  const p = segnalaSeLenta((_saveQueue[key] || Promise.resolve()).then(run, run)).finally(() => { _salvataggiInCorso--; _inCoda[key]--; aggiornaStriscia(); });
   _saveQueue[key] = p;
   return p;
 }
@@ -157,7 +254,7 @@ const MAX_SCRITTURE_SALVATAGGIO = 400;
 // Con `opz.aBlocchi` (solo ripristino da backup, eccezione al tetto) si scrive a
 // blocchi da 400, senza atomicità complessiva.
 async function saveRecords(key, val, opz = {}) {
-  const { auth, setDoc, writeBatch, db, serverTimestamp, deleteField } = window._fb;
+  const { auth, runTransaction, db } = window._fb;
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Sessione scaduta: accedi di nuovo.');
   const cfg = APPDATA_CONFIG[key];
@@ -193,11 +290,15 @@ async function saveRecords(key, val, opz = {}) {
   if (!opz.aBlocchi && writes.length > MAX_SCRITTURE_SALVATAGGIO) {
     throw new Error(`Troppe modifiche insieme (${writes.length}): al massimo ${MAX_SCRITTURE_SALVATAGGIO} alla volta.`);
   }
-  await controllaConflitti(key, writes);
+  // Più blocchi: il controllo su tutto va fatto prima, o ci si fermerebbe a metà.
+  if (writes.length > MAX_SCRITTURE_SALVATAGGIO) await conLinea(() => controllaConflitti(key, writes, window._fb.getDocFromServer));
   for (let i = 0; i < writes.length; i += MAX_SCRITTURE_SALVATAGGIO) {
-    const batch = writeBatch(db);
-    writes.slice(i, i + MAX_SCRITTURE_SALVATAGGIO).forEach(([ref, data, opts]) => opts ? batch.set(ref, data, opts) : batch.set(ref, data));
-    await batch.commit();
+    const blocco = writes.slice(i, i + MAX_SCRITTURE_SALVATAGGIO);
+    // Controllo e scrittura nella stessa transazione (punto 107): fra l'uno e l'altra non si infila nessuno.
+    await conLinea(() => runTransaction(db, async (tx) => {
+      await controllaConflitti(key, blocco, (ref) => tx.get(ref));
+      blocco.forEach(([ref, data, opts]) => opts ? tx.set(ref, data, opts) : tx.set(ref, data));
+    }), () => scrittureGiaFatte(blocco));
   }
   writes.forEach(([ref]) => { if (/\/contatti\//.test(ref.path)) _contattiNoti.add(ref.path); });
   await aggiornaVersioni(key, writes);
@@ -262,14 +363,14 @@ function cancellaCondomino(writes, prev, uid) {
 // Modifiche e cancellazioni (scritture con merge) di record di cui si conosce
 // la versione: se sul server la versione è cambiata, o il record è stato
 // cancellato, qualcun altro ci ha lavorato dopo il caricamento della pagina.
-async function controllaConflitti(key, writes) {
-  const { getDoc } = window._fb;
+// `leggi` legge un documento dal server (dentro la transazione che poi scrive).
+async function controllaConflitti(key, writes, leggi) {
   const note = _versioni[key];
   if (!note) return;
   const daControllare = writes.filter(([ref, , opts]) => opts && note.has(ref.path));
   const conflitti = [];
   await Promise.all(daControllare.map(async ([ref]) => {
-    const snap = await getDoc(ref);
+    const snap = await leggi(ref);
     const cur = snap.exists() ? snap.data() : null;
     if (!cur || cur._deleted || versioneDi(cur) !== note.get(ref.path)) conflitti.push(cur);
   }));
@@ -289,8 +390,7 @@ async function controllaConflitti(key, writes) {
 // intero: senza un controllo vinceva l'ultimo che salvava. Stesso schema di
 // controllaConflitti: si ricorda la versione letta (`aggiornatoIl`) e, prima di
 // scrivere, si rilegge dal server; se è cambiata si ferma e si lascia scegliere
-// se ricaricare. Il controllo è dell'app e lascia una finestra di pochi
-// millisecondi: quello vincolante lo darebbero le regole (QA-CONS-009, da fare).
+// se ricaricare. scriviImpostazione ripete il confronto nella transazione che scrive.
 // ═══════════════════════════════════════════════════════════════
 function firmaImpostazione(snap) {
   if (!snap || !snap.exists()) return 'assente';
@@ -312,7 +412,12 @@ async function leggiImpostazione(edId, nome) {
 // Senza una versione di partenza (lettura mai riuscita) non c'è nulla da confrontare.
 async function impostazioneCambiataAltrove(edId, nome, firmaBase, etichetta, ricarica) {
   if (!firmaBase) return false;
-  const att = await leggiImpostazione(edId, nome);
+  let att;
+  try {
+    if (senzaLinea()) throw Object.assign(new Error(), { code: 'unavailable' });
+    const snap = await window._fb.getDocFromServer(refImpostazione(edId, nome)); // mai la copia in memoria
+    att = { dati: snap.exists() ? snap.data() : null, firma: firmaImpostazione(snap) };
+  } catch (e) { throw erroreDiLinea(e) ? new Error('manca la connessione. Riprova quando torna la linea: quello che hai scritto resta qui.') : e; }
   if (att.firma === firmaBase) return false;
   const ricarico = await chiedi(
     'Le impostazioni «' + etichetta + '» sono state cambiate da un\'altra persona dopo che le hai aperte. Il salvataggio è stato fermato per non cancellare la sua modifica. '
@@ -322,20 +427,38 @@ async function impostazioneCambiataAltrove(edId, nome, firmaBase, etichetta, ric
   return true;
 }
 
+// Scrive un'impostazione solo se sul server c'è ancora la versione di partenza. La scheda resta aperta: senza
+// linea non si resta in attesa, si dice di riprovare.
+async function scriviImpostazione(edId, nome, dati, firmaBase) {
+  const ref = refImpostazione(edId, nome);
+  try {
+    await window._fb.runTransaction(window._fb.db, async (tx) => {
+      if (firmaBase && firmaImpostazione(await tx.get(ref)) !== firmaBase) throw Object.assign(new Error('un\'altra persona ha salvato in questo momento. Riapri la pagina e ripeti la modifica.'), { code: 'conflitto' });
+      tx.set(ref, dati);
+    });
+  } catch (e) {
+    let arrivata = false;
+    try {
+      const s = await window._fb.getDocFromServer(ref), cur = s.exists() ? s.data() : null;
+      arrivata = !!cur && cur.aggiornatoDa === dati.aggiornatoDa && Object.keys(dati).every(k => k === 'aggiornatoIl' || stableStringify(cur[k]) === stableStringify(dati[k]));
+    } catch (x) { /* non si sa: vale l'errore di partenza */ }
+    if (arrivata) return;
+    throw erroreDiLinea(e) ? new Error('la connessione è caduta. Riprova quando torna la linea.') : e;
+  }
+}
+
 // Dati globali con un solo documento per chiave (categorie, marchio): stesso
 // controllo, con la base che è già l'ultimo stato letto o scritto (_serverSnap).
 const CHIAVI_GLOBALI_CONTROLLATE = ['cm_categorie', 'cm_branding', 'cm_privacy'];
 const _daServer = {};   // chiave -> valore trovato sul server quando il controllo ha fermato un salvataggio
-async function controllaGlobale(key) {
+async function controllaGlobale(key, leggi) {
   if (!CHIAVI_GLOBALI_CONTROLLATE.includes(key)) return;
   if (key in _daServer) { const e = new Error('modificato da un\'altra persona'); e.code = 'conflitto'; throw e; }
   if (_serverSnap[key] === undefined) return; // mai letto: niente su cui confrontare
+  const snap = await leggi();
   let attuale;
-  try {
-    const { db, doc, getDoc } = window._fb;
-    const snap = await getDoc(doc(db, 'appdata', key));
-    attuale = snap.exists() ? JSON.parse(snap.data().value) : undefined;
-  } catch (e) { return; } // lettura impossibile: nessun confronto, come per le versioni dei record
+  try { attuale = snap.exists() ? JSON.parse(snap.data().value) : undefined; }
+  catch (e) { return; } // contenuto illeggibile: niente su cui confrontare
   if (stableStringify(attuale) === stableStringify(_serverSnap[key])) return;
   _daServer[key] = attuale;
   const err = new Error('questi dati sono stati modificati da un\'altra persona dopo che hai aperto la pagina. Ora vedi la versione aggiornata: ripeti la modifica.');
@@ -346,14 +469,14 @@ async function controllaGlobale(key) {
 // Dopo il salvataggio si rilegge la versione dei record scritti, così la
 // prossima modifica della stessa voce da questa pagina non risulta un conflitto.
 async function aggiornaVersioni(key, writes) {
-  const { getDoc } = window._fb;
+  const { getDocFromServer } = window._fb;
   _versioni[key] = _versioni[key] || new Map();
   // Un record appena cancellato non si modifica più da questa pagina: niente
   // rilettura (era una richiesta in più per ogni cancellazione), basta
   // dimenticarne la versione.
   writes.filter(([, data]) => data && data._deleted === true).forEach(([ref]) => _versioni[key].delete(ref.path));
   await Promise.all(writes.filter(([, data]) => !(data && data._deleted === true)).map(async ([ref]) => {
-    try { const snap = await getDoc(ref); if (snap.exists()) { _versioni[key].set(ref.path, versioneDi(snap.data())); ricordaAutore(ref.path, snap.data()); } }
+    try { const snap = await conLinea(() => getDocFromServer(ref)); if (snap.exists()) { _versioni[key].set(ref.path, versioneDi(snap.data())); ricordaAutore(ref.path, snap.data()); } }
     catch (e) { _versioni[key].delete(ref.path); } // versione sconosciuta: nessun controllo, come prima
   }));
 }
@@ -392,9 +515,10 @@ async function fbSaveKeyNow(key, val, opz = {}) {
   try {
     if (RECORD_KEYS.includes(key)) await saveRecords(key, val, opz);
     else {
-      const { db, doc, setDoc } = window._fb;
-      await controllaGlobale(key);
-      await setDoc(doc(db, 'appdata', key), { value: JSON.stringify(val) });
+      const { db, doc, runTransaction, getDocFromServer } = window._fb;
+      const ref = doc(db, 'appdata', key), value = JSON.stringify(val);
+      await conLinea(() => runTransaction(db, async (tx) => { await controllaGlobale(key, () => tx.get(ref)); tx.set(ref, { value }); }),
+        async () => { const s = await getDocFromServer(ref); return s.exists() && s.data().value === value; });
     }
     setServerSnap(key, val);
     return true;

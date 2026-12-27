@@ -10,7 +10,7 @@
 // Nelle spese la ripartizione proposta dai millesimi viene FOTOGRAFATA nella spesa
 // (campo split, come già oggi): cambiare la tabella non tocca le spese già
 // salvate, gli anni passati e le spese consuntivate non si ricalcolano mai.
-// Per l'anno in corso c'è un'azione esplicita con anteprima (scheda millesimiApplica).
+// Per l'anno in corso e i successivi c'è un'azione esplicita con anteprima (scheda millesimiApplica).
 // Script classico: condivide le variabili globali con gli altri file di js/ (ordine in index.html).
 
 const _millesimi = {};          // edificioId → configurazione (null = mai configurati)
@@ -236,7 +236,7 @@ function disegnaMillesimi() {
     <div id="mill-err" class="alert alert-warning" style="display:none;font-size:13px;margin-top:.75rem"></div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
       <button type="button" class="btn btn-primary" id="mill-salva" style="width:auto">Salva i millesimi</button>
-      ${configMillesimi()?.attivo ? `<button type="button" class="btn btn-secondary" id="mill-applica" style="width:auto">Applica alle spese ${new Date().getFullYear()} non consuntivate…</button>` : ''}
+      ${configMillesimi()?.attivo ? `<button type="button" class="btn btn-secondary" id="mill-applica" style="width:auto">Applica alle spese non consuntivate dal ${new Date().getFullYear()}…</button>` : ''}
     </div>`;
 
   const leggi = () => {
@@ -277,13 +277,13 @@ function disegnaMillesimi() {
     if (b.tabelle.some(t => !t.nome)) return errore('Ogni tabella deve avere un nome.');
     const sbagliate = b.tabelle.filter(t => Math.abs(totaleTabella(t) - 1000) >= 0.0005);
     if (b.attivo && sbagliate.length && !await chiedi(`Il totale non è 1000 in: ${sbagliate.map(t => t.nome + ' (' + fmtMill(totaleTabella(t)) + ')').join(', ')}. Le quote si calcolano comunque in proporzione. Salvare lo stesso?`, { titolo: 'Totale diverso da 1000', conferma: 'Salva lo stesso', pericolo: false })) return;
-    const { db, doc, setDoc, serverTimestamp, auth } = window._fb;
+    const { serverTimestamp, auth } = window._fb;
     const dati = { attivo: b.attivo, dal: b.dal || '', tabelle: b.tabelle, categorie: b.categorie, aggiornatoDa: auth.currentUser?.uid, aggiornatoIl: serverTimestamp() };
     try {
       // QA-CONS-010: se un altro ha salvato dopo che hai aperto la scheda, non si sovrascrive in silenzio.
       const ed = state.edificioAttivo;
       if (await impostazioneCambiataAltrove(ed, 'millesimi', b.__ver, 'Tabelle millesimali', ricaricaMillesimi)) return;
-      await setDoc(doc(db, 'buildings', String(state.edificioAttivo), 'impostazioni', 'millesimi'), dati);
+      await scriviImpostazione(ed, 'millesimi', dati, b.__ver);
       _millesimi[state.edificioAttivo] = { ...dati };
       _bozzaMill = null;
       avvisa(b.attivo ? `✅ Millesimi salvati: valgono per le spese dal ${dataPdf(b.dal)}.` : '✅ Millesimi salvati (non attivi: le spese si dividono come prima).');
@@ -294,6 +294,31 @@ function disegnaMillesimi() {
   if (ric) ric.onclick = () => ricaricaMillesimi(_millesimi[state.edificioAttivo], _millesimiVer[state.edificioAttivo]);
   const ap = document.getElementById('mill-applica');
   if (ap) ap.onclick = () => setState({ modal: { type: 'millesimiApplica', data: {} } });
+}
+
+// Un appartamento cambia nome (audit 2026-12-26): millesimi e affitto sono salvati con il nome, quindi si spostano
+// con lui. Prima si copiano sul nome nuovo, poi si salvano le schede, infine si toglie il nome vecchio: se qualcosa
+// si ferma a metà nessuna quota va persa.
+async function datiAppartamento(edId, k) {
+  const [m, f] = await Promise.all([leggiImpostazione(edId, 'millesimi'), leggiImpostazione(edId, 'affitti')]);
+  _millesimi[edId] = m.dati; _millesimiVer[edId] = m.firma; _millesimiLetti[edId] = Date.now();
+  _affitti[edId] = f.dati; _affittiVer[edId] = f.firma;
+  return { millesimi: tabelleMillesimi(edId).filter(t => parseFloat(t.valori?.[k]) > 0).map(t => ({ nome: t.nome, valore: t.valori[k] })), affitto: !!_affitti[edId]?.appartamenti?.[k] };
+}
+async function spostaDatiAppartamento(edId, da, a, togli) {
+  const { serverTimestamp, auth } = window._fb;
+  const firma = { aggiornatoDa: auth.currentUser?.uid, aggiornatoIl: serverTimestamp() };
+  const sposta = (o) => { const n = { ...o }; if (togli) delete n[da]; else if (n[da] !== undefined) n[a] = n[da]; return n; };
+  const mill = configMillesimi(edId), aff = _affitti[edId]?.appartamenti;
+  if (mill && (mill.tabelle || []).some(t => t.valori?.[da] !== undefined)) {
+    await scriviImpostazione(edId, 'millesimi', { attivo: !!mill.attivo, dal: mill.dal || '', categorie: mill.categorie || {},
+      tabelle: mill.tabelle.map(t => ({ ...t, valori: sposta(t.valori) })), ...firma }, _millesimiVer[edId]);
+    await caricaMillesimi(edId);
+  }
+  if (aff?.[da]) {
+    await scriviImpostazione(edId, 'affitti', { appartamenti: sposta(aff), ...firma }, _affittiVer[edId]);
+    await caricaAffitti(edId);
+  }
 }
 
 // Applica i valori del server e riparte da una bozza nuova (dopo "Ricarica").
@@ -314,10 +339,10 @@ async function bindSezioneMillesimi() {
   disegnaMillesimi();
 }
 
-// ─── Applica all'anno in corso (anteprima e conferma) ───────────────
+// ─── Applica dall'anno in corso in poi (anteprima e conferma) ───────
 function speseDaRipartireMillesimi() {
   const anno = String(new Date().getFullYear());
-  return state.spese.filter(s => (s.edificioId || state.edificioAttivo) === state.edificioAttivo && String(s.data || '').startsWith(anno)
+  return state.spese.filter(s => (s.edificioId || state.edificioAttivo) === state.edificioAttivo && String(s.data || '').slice(0, 4) >= anno
     && !(parseFloat(s.consuntivo) > 0));
 }
 
@@ -407,11 +432,11 @@ function renderModalMillesimiApplica() {
   return `
   <div class="modal-overlay" id="modal-overlay">
     <div class="modal" style="max-width:700px">
-      <div class="modal-header"><h2>⚖️ Applica i millesimi alle spese ${anno}</h2><button class="modal-close" id="modal-close" aria-label="Chiudi">✕</button></div>
+      <div class="modal-header"><h2>⚖️ Applica i millesimi alle spese dal ${anno}</h2><button class="modal-close" id="modal-close" aria-label="Chiudi">✕</button></div>
       <div class="modal-body">
         <p style="font-size:14px;margin-bottom:.75rem">${nuove.length
-          ? `<strong>${nuove.length} ${nuove.length === 1 ? 'spesa' : 'spese'}</strong> del ${anno} non ancora consuntivate verranno ripartite con i millesimi (tabella scelta nella spesa, altrimenti quella della categoria), a partire dal ${esc(dataPdf(dal))}. Le spese consuntivate, quelle con ripartizione fatta a mano e gli anni passati non cambiano.`
-          : `Nessuna spesa del ${anno} da ripartire: sono tutte consuntivate, precedenti alla data di inizio, con ripartizione fatta a mano oppure non ci sono millesimi validi.`}</p>
+          ? `<strong>${nuove.length} ${nuove.length === 1 ? 'spesa' : 'spese'}</strong> dal ${anno} in poi, non ancora consuntivate, verranno ripartite con i millesimi (tabella scelta nella spesa, altrimenti quella della categoria), a partire dal ${esc(dataPdf(dal))}. Le spese consuntivate, quelle con ripartizione fatta a mano e gli anni passati non cambiano.`
+          : `Nessuna spesa dal ${anno} in poi da ripartire: sono tutte consuntivate, precedenti alla data di inizio, con ripartizione fatta a mano oppure non ci sono millesimi validi.`}</p>
         ${nuove.length ? `<div class="table-wrap" style="overflow-x:auto"><table class="split-table" style="min-width:0">
           <thead><tr><th>Condomino</th><th style="text-align:right">Quota prima</th><th style="text-align:right">Quota dopo</th><th style="text-align:right">Differenza</th></tr></thead>
           <tbody>${righe.map(r => { const d = r.dopo - r.prima; return `<tr><td>${esc(r.nome)} <span class="hint">${esc(r.apt || '')}</span></td>
@@ -446,6 +471,6 @@ function bindSchedaMillesimi() {
     const spese = state.spese.map(s => perId.get(s.id) || s);
     save('cm_spese', spese);
     setState({ spese, modal: null });
-    avvisa(`✅ Millesimi applicati a ${nuove.length} ${nuove.length === 1 ? 'spesa' : 'spese'} del ${new Date().getFullYear()}.`);
+    avvisa(`✅ Millesimi applicati a ${nuove.length} ${nuove.length === 1 ? 'spesa' : 'spese'} dal ${new Date().getFullYear()} in poi.`);
   };
 }

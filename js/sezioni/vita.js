@@ -653,12 +653,27 @@ function bindAzioniVita() {
       const id = parseInt(btn.dataset.delDelibera);
       const d = state.delibere.find(x=>x.id===id);
       if (!d) return;
-      if (!await chiedi(`Eliminare la delibera "${d.descrizioneSintetica}"?`)) return;
+      if (!await chiedi(`Eliminare la delibera "${d.descrizioneSintetica}"?` + avvisoSpeseDelibera(d, null))) return;
       const delibere = state.delibere.filter(x=>x.id!==id);
       save('cm_delibere', delibere);
       setState({delibere});
     };
   });
+}
+
+// Spese collegate a una delibera che cambia data (`nuova`) o si elimina (null): chi paga può cambiare (decisione
+// del 2026-12-27: si avvisa con l'elenco). '' se nessuna spesa ne risente.
+function avvisoSpeseDelibera(d, nuova) {
+  const spese = state.spese.filter(s => String(deliberaDellaSpesa(s)?.id) === String(d.id));
+  if (!spese.length) return '';
+  const libere = spese.filter(s => !s.split?.length).length;
+  return '\n\n' + (spese.length === 1 ? 'Una spesa è collegata' : spese.length + ' spese sono collegate') + ' a questa delibera:\n'
+    + spese.slice(0, 12).map(s => '• ' + dataPdf(s.data) + ' ' + (s.titolo || 'Spesa') + ': ' + fmt(importoNum(s.consuntivo) || importoNum(s.preventivo))).join('\n')
+    + (spese.length > 12 ? '\n• … e altre ' + (spese.length - 12) : '')
+    + '\n\n' + (nuova ? 'Paga chi era proprietario alla data della delibera, che passa dal ' + dataPdf(d.dataApprovazione) + ' al ' + dataPdf(nuova) + '.'
+      : 'Senza la delibera paga chi è proprietario nel giorno della spesa.')
+    + ' Se nel frattempo c\'è stata una vendita, può cambiare la persona. '
+    + (libere === spese.length ? 'Il cambio è immediato.' : 'Le quote già salvate restano come sono' + (libere ? ', quelle non salvate cambiano subito' : '') + ': apri le spese e controlla la ripartizione.');
 }
 
 // Schede di avviso, verbale, lavoro e delibera. Chiamata da bindModal() (schede.js).
@@ -784,7 +799,7 @@ function bindSchedaVita() {
   };
   // Salva delibera (crea/modifica)
   const bSaveDl = document.getElementById('btn-save-delibera');
-  if (bSaveDl) bSaveDl.onclick = () => {
+  if (bSaveDl) bSaveDl.onclick = () => unClicAllaVolta(bSaveDl, async () => {
     const descrizioneSintetica = document.getElementById('dl-descrizione')?.value?.trim();
     const dataApprovazione = document.getElementById('dl-data')?.value;
     const stato = document.getElementById('dl-stato')?.value || 'approvata';
@@ -802,6 +817,10 @@ function bindSchedaVita() {
 
     const existing = origId ? state.delibere.find(d=>d.id===parseInt(origId)) : null;
     const edificioIdDelibera = existing?.edificioId || getUserEdificio(state.user);
+    if (existing && String(existing.dataApprovazione || '').slice(0, 10) !== dataApprovazione) {
+      const avviso = avvisoSpeseDelibera(existing, dataApprovazione);
+      if (avviso && !await chiedi('Cambiare la data della delibera?' + avviso, { titolo: 'Data della delibera', conferma: 'Cambia la data', pericolo: false })) return;
+    }
 
     let delibere;
     if (origId) {
@@ -819,5 +838,5 @@ function bindSchedaVita() {
     }
     save('cm_delibere', delibere);
     setState({delibere, modal:null});
-  };
+  });
 }

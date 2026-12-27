@@ -57,13 +57,13 @@ function disegnaAffitti() {
   document.getElementById('affitti-salva').onclick = async () => {
     const appartamenti = {};
     box.querySelectorAll('.affitto-chk:checked').forEach(i => { appartamenti[i.dataset.apt] = true; });
-    const { db, doc, setDoc, serverTimestamp, auth } = window._fb;
+    const { serverTimestamp, auth } = window._fb;
     try {
       // QA-CONS-010: se un altro ha salvato dopo che hai aperto la scheda, non si sovrascrive in silenzio.
       if (await impostazioneCambiataAltrove(state.edificioAttivo, 'affitti', _affittiVer[state.edificioAttivo], 'Appartamenti in affitto',
         (dati, firma) => { _affitti[state.edificioAttivo] = dati; _affittiVer[state.edificioAttivo] = firma; render(); })) return;
-      await setDoc(doc(db, 'buildings', String(state.edificioAttivo), 'impostazioni', 'affitti'),
-        { appartamenti, aggiornatoDa: auth.currentUser?.uid, aggiornatoIl: serverTimestamp() });
+      await scriviImpostazione(state.edificioAttivo, 'affitti',
+        { appartamenti, aggiornatoDa: auth.currentUser?.uid, aggiornatoIl: serverTimestamp() }, _affittiVer[state.edificioAttivo]);
       _affitti[state.edificioAttivo] = { appartamenti };
       const n = Object.keys(appartamenti).length;
       avvisa(n ? `✅ Salvato: ${n} ${n === 1 ? 'appartamento' : 'appartamenti'} in affitto.` : '✅ Salvato: nessun appartamento in affitto.');

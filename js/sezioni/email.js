@@ -361,14 +361,14 @@ function disegnaImpostazioniEmail() {
       <button type="button" class="btn btn-primary" id="btn-imp-email-salva" style="width:auto">Salva</button>
     </div>`;
   document.getElementById('btn-imp-email-salva').onclick = async () => {
-    const { db, doc, setDoc, serverTimestamp } = window._fb;
+    const { serverTimestamp } = window._fb;
     const dati = { promemoriaAuto: document.getElementById('imp-prom-auto').checked, giorniPreavviso: parseInt(document.getElementById('imp-prom-giorni').value, 10),
       aggiornatoDa: window._fb.auth.currentUser?.uid, aggiornatoIl: serverTimestamp() };
     try {
       // QA-CONS-010: se un altro ha salvato dopo che hai aperto la scheda, non si sovrascrive in silenzio.
       if (await impostazioneCambiataAltrove(edificioEmail(), 'email', _impEmailVer, 'Email ai condomini',
         (d, firma) => { _impEmail = d || { promemoriaAuto: false, giorniPreavviso: 3 }; _impEmailVer = firma; disegnaImpostazioniEmail(); })) return;
-      await setDoc(doc(db, 'buildings', String(edificioEmail()), 'impostazioni', 'email'), dati);
+      await scriviImpostazione(edificioEmail(), 'email', dati, _impEmailVer);
       _impEmail = { ...dati };
       // La versione appena scritta è la nuova base: un secondo Salva non deve risultare un conflitto.
       try { _impEmailVer = (await leggiImpostazione(edificioEmail(), 'email')).firma; } catch (e) { _impEmailVer = undefined; }

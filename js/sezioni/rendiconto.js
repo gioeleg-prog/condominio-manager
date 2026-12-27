@@ -24,8 +24,8 @@ function datiRendiconto(anno, opz = {}) {
   const entrate = state.entrate.filter(e => edOk(e) && annoDi(e.data) === anno).sort((a, b) => String(a.data).localeCompare(String(b.data)));
   const str = (s) => s.tipoSpesa === 'straordinaria';
   // Importo che conta: il consuntivo per un rendiconto, il preventivo per un preventivo.
-  // Nella bozza una spesa dell'anno registrata solo a consuntivo conta per quello che è costata.
-  const importo = (s) => preventivo ? num(s.preventivo) || (opz.bozza ? num(s.consuntivo) : 0) : num(s.consuntivo);
+  // In un preventivo una spesa registrata solo a consuntivo conta per quello che è costata (decisione del 2026-12-27).
+  const importo = (s) => preventivo ? num(s.preventivo) || num(s.consuntivo) : num(s.consuntivo);
   const versamenti = entrate.filter(e => !e.previsionale);
   // Preventivo di un anno già iniziato: le rate già versate restano tra quelle previste per l'anno.
   const previsti = preventivo && anno <= annoOggi ? entrate : entrate.filter(e => e.previsionale);
@@ -54,7 +54,7 @@ function datiRendiconto(anno, opz = {}) {
     const k = tipo + '|' + (s.categoria || 'altro');
     const cat = cats.find(c => c.id === s.categoria) || { label: s.categoria || 'Altro' };
     gruppi[k] = gruppi[k] || { tipo, categoria: cat.label, n: 0, preventivo: 0, consuntivo: 0 };
-    gruppi[k].n++; gruppi[k].preventivo += num(s.preventivo); gruppi[k].consuntivo += num(s.consuntivo);
+    gruppi[k].n++; gruppi[k].preventivo += preventivo ? importo(s) : num(s.preventivo); gruppi[k].consuntivo += num(s.consuntivo);
   });
   d.categorie = Object.values(gruppi).sort((a, b) => (a.tipo === b.tipo ? (preventivo ? b.preventivo - a.preventivo : b.consuntivo - a.consuntivo) : a.tipo === 'ordinaria' ? -1 : 1));
   // Riparto per condomino: attivi, più gli archiviati con movimenti nell'anno.
@@ -84,7 +84,7 @@ function datiRendiconto(anno, opz = {}) {
     data: s.data, titolo: s.titolo || '', descrizione: s.descrizione || '',
     categoria: (cats.find(c => c.id === s.categoria) || { label: s.categoria || '' }).label,
     fornitore: nomeForn(s.fornitoreId), tipo: str(s) ? 'Straord.' : 'Ord.',
-    preventivo: num(s.preventivo), consuntivo: num(s.consuntivo), allegati: (s.allegati || []).length,
+    preventivo: preventivo ? importo(s) : num(s.preventivo), consuntivo: num(s.consuntivo), allegati: (s.allegati || []).length,
   }));
   d.registroVersamenti = versamenti.map(e => ({ data: e.data, condomino: nomeCond(e.condominoId), descrizione: e.descrizione || '', importo: num(e.importo) }));
   d.registroPrevisti = previsti.map(e => ({ data: e.data, condomino: nomeCond(e.condominoId), descrizione: e.descrizione || '', importo: num(e.importo) }));

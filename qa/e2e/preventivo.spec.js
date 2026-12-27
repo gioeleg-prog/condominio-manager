@@ -143,9 +143,11 @@ test('Conferma da due dispositivi, o senza linea: le spese non si creano due vol
 
   // Anche se i due controlli passassero insieme, il numero è lo stesso e il server ne accetta una sola.
   const spesa = await altro.evaluate((t) => state.spese.find((s) => s.titolo === t), titolo);
-  expect(await page.evaluate((s) => fbSaveKey('cm_spese', [...state.spese, s]), spesa)).toBe(false);
+  // (Identica e dello stesso account risulta già salvata; se è diversa il server la rifiuta e non la sovrascrive.)
+  expect(await page.evaluate((s) => fbSaveKey('cm_spese', [...state.spese, { ...s, preventivo: '999' }]), spesa)).toBe(false);
   await altro.reload();
   await expect.poll(() => quante(altro)).toBe(1);
+  expect(await altro.evaluate((t) => state.spese.find((s) => s.titolo === t).preventivo, titolo)).toBe('300');
   await contesto.close();
   expect(problemi).toEqual([]);
 });
