@@ -728,7 +728,7 @@ function renderModalSpesa(d) {
           </div>
           <input type="file" id="file-input" multiple accept="*/*" style="display:none">
           <div id="allegati-pending"></div>
-          ${d?.allegati?.length ? `<div style="margin-top:8px"><div style="font-size:12px;color:var(--text2);margin-bottom:6px">Allegati esistenti:</div><div class="allegati-list">${(d.allegati||[]).map(f=>renderAllegatoItem(f,false)).join('')}</div></div>` : ''}
+          ${d?.allegati?.length ? `<div style="margin-top:8px"><div style="font-size:12px;color:var(--text2);margin-bottom:6px">Allegati esistenti:</div><div class="allegati-list">${(d.allegati||[]).map(f=>renderAllegatoItem(f,false,true,{k:'spese',r:d.id})).join('')}</div></div>` : ''}
         </div>
 
         <div class="alert alert-info" style="font-size:13px">

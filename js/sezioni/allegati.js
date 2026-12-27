@@ -10,7 +10,7 @@ function renderAllegatiClip(spesa) {
   if (allegati.length === 0) return '';
   const extra = allegati.length > 3 ? `<span class="attach-clip-more">+${allegati.length - 3}</span>` : '';
   return ' ' + allegati.slice(0, 3).map(a => {
-    return `<button class="attach-clip" data-view-allegato='${attrJson({id:a.id})}' title="Apri allegato: ${esc(a.nome)}" aria-label="Apri allegato ${esc(a.nome)}">📎</button>`;
+    return `<button class="attach-clip" data-view-allegato='${attrJson({id:a.id,k:'spese',r:spesa.id})}' title="Apri allegato: ${esc(a.nome)}" aria-label="Apri allegato ${esc(a.nome)}">📎</button>`;
   }).join('') + extra;
 }
 
@@ -19,7 +19,7 @@ function renderAllegatiChip(spesa) {
   if (allegati.length === 0) return '<span style="color:var(--text2);font-size:12px">—</span>';
   return `<div style="display:flex;flex-wrap:wrap;gap:4px">
     ${allegati.map(a => {
-      return `<button class="attach-chip" data-view-allegato='${attrJson({id:a.id})}' title="${esc(a.nome)}">${fileEmoji(a.mime)} <span>${esc(a.nome.length>14?a.nome.slice(0,12)+'…':a.nome)}</span></button>`;
+      return `<button class="attach-chip" data-view-allegato='${attrJson({id:a.id,k:'spese',r:spesa.id})}' title="${esc(a.nome)}">${fileEmoji(a.mime)} <span>${esc(a.nome.length>14?a.nome.slice(0,12)+'…':a.nome)}</span></button>`;
     }).join('')}
   </div>`;
 }
@@ -171,7 +171,8 @@ async function handleFilesDrop(files) {
       const { storage, ref, uploadBytes } = window._fb;
       const storagePath = `buildings/${state.edificioAttivo}/${perDocumento ? 'documenti' : 'allegati'}/${id}_${file.name}`;
       const fileRef = ref(storage, storagePath);
-      await uploadBytes(fileRef, file, { contentType: file.type || 'application/octet-stream', ...(perDocumento ? { customMetadata: { condiviso: 'no' } } : {}) });
+      await uploadBytes(fileRef, file, { contentType: file.type || 'application/octet-stream', ...(perDocumento ? { customMetadata: { condiviso: 'no' } }
+        : state.modal?.type === 'spesa' ? { customMetadata: { contabile: 'si' } } : {}) }); // il segno serve alle storage.rules: chi ha "Modifica" cancella solo questi
       // Non salviamo un URL pubblico: getDownloadURL() incorpora un token che
       // funziona per chiunque lo possieda, bypassando le storage.rules. I byte si
       // recuperano on-demand con l'SDK autenticato (getBytes), che le rispetta.
@@ -215,7 +216,10 @@ function renderPendingFiles() {
 // puoEliminare: false dove chi guarda non può modificare il record (es. verbali
 // per chi non amministra): niente cestino, che prima cancellava il file anche
 // quando poi il salvataggio del record veniva rifiutato.
-function renderAllegatoItem(f, isPending=false, puoEliminare=true) {
+// origine = { k: raccolta in state, r: id della scheda }: due file di schede diverse possono avere lo stesso
+// numero, quindi i pulsanti dicono sempre di quale scheda è il file (audit 2026-12-26).
+function renderAllegatoItem(f, isPending=false, puoEliminare=true, origine={}) {
+  const rif = attrJson({ id: f.id, k: origine.k, r: origine.r });
   const cls = fileIconClass(f.mime);
   return `<div class="allegato-item">
     <div class="allegato-icon ${cls}">${fileEmoji(f.mime)}</div>
@@ -226,9 +230,9 @@ function renderAllegatoItem(f, isPending=false, puoEliminare=true) {
     <div class="allegato-actions">
       ${isPending
         ? `<button class="allegato-btn danger" data-remove-pending="${esc(f.id)}" title="Rimuovi">🗑</button>`
-        : `<button class="allegato-btn" data-view-allegato='${attrJson({id:f.id})}' title="Visualizza">👁</button>
-           <button class="allegato-btn" data-dl-allegato='${attrJson({id:f.id})}' title="Scarica">⬇</button>
-           ${puoEliminare ? `<button class="allegato-btn danger" data-del-allegato='${attrJson({id:f.id})}' title="Elimina">🗑</button>` : ''}`}
+        : `<button class="allegato-btn" data-view-allegato='${rif}' title="Visualizza">👁</button>
+           <button class="allegato-btn" data-dl-allegato='${rif}' title="Scarica">⬇</button>
+           ${puoEliminare ? `<button class="allegato-btn danger" data-del-allegato='${rif}' title="Elimina">🗑</button>` : ''}`}
     </div>
   </div>`;
 }
@@ -264,22 +268,17 @@ function scartaFilePendenti() {
 }
 
 function bindAllegatiInTable(sources) {
-  const findIn = (id) => {
-    for (const src of sources) {
-      for (const r of src.records) {
-        if (r.allegati) {
-          const found = r.allegati.find(a=>a.id===id);
-          if (found) return { found, src, rec: r };
-        }
-      }
-    }
-    return { found: null, src: null, rec: null };
+  // Il file si cerca solo nella scheda indicata dal pulsante, mai in altre che abbiano lo stesso numero.
+  const findIn = ({ id, k, r }) => {
+    const src = sources.find(s => s.stateKey === k);
+    const rec = src?.records.find(x => String(x.id) === String(r));
+    const found = rec?.allegati?.find(a => a.id === id);
+    return found ? { found, src, rec } : { found: null, src: null, rec: null };
   };
 
   document.querySelectorAll('[data-view-allegato]').forEach(btn => {
     btn.onclick = async () => {
-      const {id} = JSON.parse(btn.dataset.viewAllegato);
-      const { found } = findIn(id);
+      const { found } = findIn(JSON.parse(btn.dataset.viewAllegato));
       if (!found) return;
       if (found.storagePath) {
         setState({viewer:{nome:found.nome,mime:found.mime,size:found.size,loading:true}});
@@ -297,22 +296,19 @@ function bindAllegatiInTable(sources) {
   });
   document.querySelectorAll('[data-dl-allegato]').forEach(btn => {
     btn.onclick = () => {
-      const {id} = JSON.parse(btn.dataset.dlAllegato);
-      const { found } = findIn(id);
+      const { found } = findIn(JSON.parse(btn.dataset.dlAllegato));
       if (found) downloadAllegato(found);
     };
   });
   document.querySelectorAll('[data-del-allegato]').forEach(btn => {
     btn.onclick = async () => {
       if (!await chiedi('Eliminare questo allegato?')) return;
-      const {id} = JSON.parse(btn.dataset.delAllegato);
-      const { found: toDelete, src, rec } = findIn(id);
+      const rif = JSON.parse(btn.dataset.delAllegato), { id } = rif;
+      const { found: toDelete, src, rec } = findIn(rif);
       if (!toDelete || !src) return;
-      // Il record da cui si toglie l'allegato: quello della scheda aperta, altrimenti
-      // il primo che lo ha. Prima si toglieva da ogni record con lo stesso id, anche
-      // dalle altre occorrenze di una spesa ricorrente (QA-CONS-027).
-      const mdAperto = state.modal?.data;
-      const idRecord = (mdAperto && Array.isArray(mdAperto.allegati) && mdAperto.allegati.some(a => a.id === id)) ? mdAperto.id : rec.id;
+      // Si toglie solo dalla scheda del pulsante, non dalle altre che hanno lo stesso
+      // allegato, come le occorrenze di una spesa ricorrente (QA-CONS-027).
+      const idRecord = rec.id;
       // Cambia solo quel record: prima ogni record senza il campo allegati ne
       // riceveva uno vuoto, e il salvataggio li riscriveva tutti.
       const nuoviRecords = state[src.stateKey].map(r => (r.id === idRecord && (r.allegati||[]).some(a=>a.id===id)) ? ({
@@ -337,7 +333,10 @@ function bindAllegatiInTable(sources) {
         } catch (err) {
           // File già assente: va bene. Altro errore: il file resta nello spazio
           // dell'app ma non è più collegato a nulla; si avvisa senza rimettere il collegamento.
-          if (err.code !== 'storage/object-not-found') {
+          // Chi ha "Modifica" cancella solo gli allegati delle spese con il segno (storage.rules): è previsto, non un guasto.
+          if (err.code === 'storage/unauthorized' && !canUserAdmin(state.user)) {
+            avvisa('Allegato tolto dalla spesa. Il file resta conservato nello spazio dell\'app: con il ruolo "Modifica" si cancellano solo gli allegati caricati nelle spese dal 27/12/2026.');
+          } else if (err.code !== 'storage/object-not-found') {
             reportClientError('Allegato tolto ma file non cancellato: ' + (err.code || err.message || err), err.stack);
             avvisa('Allegato tolto, ma il file non è stato cancellato dallo spazio dell\'app: ' + (err.code === 'storage/unauthorized'
               ? 'permessi insufficienti.' : (err.message || err)));
@@ -349,7 +348,7 @@ function bindAllegatiInTable(sources) {
       // sembrava non eliminato e un successivo "Salva" lo rimetteva (con il file
       // ormai cancellato da Storage).
       const md = state.modal?.data;
-      if (md && Array.isArray(md.allegati) && md.allegati.some(a => a.id === id)) {
+      if (md && String(md.id) === String(rec.id) && Array.isArray(md.allegati) && md.allegati.some(a => a.id === id)) {
         // Scheda aperta: si aggiorna lo stato senza ridisegnarla (le modifiche
         // non ancora salvate nei campi restano) e si toglie solo la riga.
         state[src.stateKey] = nuoviRecords;
@@ -357,7 +356,7 @@ function bindAllegatiInTable(sources) {
         // Tutte le righe di questo allegato (es. nei verbali compare sia nella
         // scheda sia nella lista dietro).
         document.querySelectorAll('[data-del-allegato]').forEach(b => {
-          try { if (JSON.parse(b.dataset.delAllegato).id === id) b.closest('.allegato-item')?.remove(); } catch (e) { /* ignora */ }
+          try { const x = JSON.parse(b.dataset.delAllegato); if (x.id === id && x.k === rif.k && String(x.r) === String(rif.r)) b.closest('.allegato-item')?.remove(); } catch (e) { /* ignora */ }
         });
         btn.closest('.allegato-item')?.remove();
         return;

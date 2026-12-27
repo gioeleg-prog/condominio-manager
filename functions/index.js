@@ -282,12 +282,30 @@ async function profiliPerEmail(email) {
   return [...perPercorso.values()];
 }
 
+// Schede che la persona si è preparata da sola: non si collegano per email. Un amministratore revocato
+// rientrerebbe così con il ruolo che si è scritto (audit 2026-12-26). Vale per le schede create dal suo
+// account e, se danno più della sola lettura o se il suo account ha già avuto una scheda, anche per quelle
+// (o i loro contatti) che ha modificato per ultimo. "Suoi" sono anche gli account collegati ad altre schede
+// con la stessa email. Per far rientrare la persona, un altro amministratore ne riattiva la scheda o ne crea una.
+async function senzaSchedeProprie(docs, uid, avevaScheda) {
+  if (!docs.length) return docs;
+  const suoi = new Set([uid, ...docs.map((d) => d.data().uid).filter(Boolean)]);
+  const contatti = await db.getAll(...docs.map((d) => d.ref.parent.parent.collection('contatti').doc(d.id)));
+  return docs.filter((d, i) => {
+    const m = d.data(), c = contatti[i].data() || {};
+    if (m.uid) return true; // già collegata: non è un nuovo ingresso
+    if (suoi.has(m._createdBy) || suoi.has(c._createdBy)) return false;
+    const conta = avevaScheda || suoi.size > 1 || m.isAdmin || m.canEdit;
+    return !(conta && (suoi.has(m._updatedBy) || suoi.has(c._updatedBy)));
+  });
+}
+
 async function sceltaProfilo(uid, email, collegaPerEmail = true) {
   const members = db.collectionGroup('members');
-  const alive = (snap) => snap.docs.filter((d) => !d.data()._deleted);
-  const perUid = alive(await members.where('uid', '==', uid).get());
+  const tutte = (await members.where('uid', '==', uid).get()).docs;
+  const perUid = tutte.filter((d) => !d.data()._deleted);
   if (perUid.some((d) => permessi.membroAttivo(d.data()))) return piuVecchio(preferisciAttivi(perUid)).ref;
-  const perEmail = collegaPerEmail ? (await profiliPerEmail(email)).filter((d) => !d.data()._deleted) : [];
+  const perEmail = collegaPerEmail ? (await senzaSchedeProprie(await profiliPerEmail(email), uid, tutte.length > 0)).filter((d) => !d.data()._deleted) : [];
   // Uno libero (o già suo) e attivo: es. chi è uscito da un condominio ed è entrato in un altro.
   const liberi = perEmail.filter((d) => (!d.data().uid || d.data().uid === uid) && permessi.membroAttivo(d.data()));
   if (liberi.length) return piuVecchio(liberi).ref;
@@ -384,7 +402,8 @@ async function registraModifica(event) {
   const after = event.data?.after?.exists ? event.data.after.data() : null;
   // L'autore è sempre _updatedBy: le rules lo obbligano a coincidere con chi
   // scrive (_deletedBy è un metadato di cancellazione, non l'autore: audit 2026-10-24).
-  const actor = after?._updatedBy ?? null;
+  // Le impostazioni non hanno i metadati dei record: lì la firma, obbligata dalle rules, è aggiornatoDa.
+  const actor = after?._updatedBy ?? (event.params.coll === 'impostazioni' ? after?.aggiornatoDa ?? null : null);
   if (actor === 'backfill' || actor === 'whoami-auto' || actor === 'migrazione-contatti') return;
   // Scrittura di un ripristino da backup (vedi backup.js): non è un'azione
   // dell'ultimo autore del record.
@@ -400,7 +419,7 @@ async function registraModifica(event) {
   const changes = {};
   const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
   for (const k of keys) {
-    if (k.startsWith('_')) continue;
+    if (k.startsWith('_') || (event.params.coll === 'impostazioni' && ['aggiornatoDa', 'aggiornatoIl'].includes(k))) continue;
     const a = stableStringify(before?.[k]);
     const b = stableStringify(after?.[k]);
     if (a === b) continue;

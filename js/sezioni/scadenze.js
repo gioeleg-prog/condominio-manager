@@ -105,7 +105,7 @@ function renderScadenzaCard(s, canManage) {
       ${storico.length ? `<div style="margin-top:10px;font-size:12.5px;color:var(--text2)">${riga(storico[0])}
         ${storico.length > 1 ? `<details><summary style="cursor:pointer;color:var(--accent);padding:4px 0">Volte precedenti (${storico.length - 1})</summary>${storico.slice(1).map(h => `<div style="padding:2px 0">${riga(h)}</div>`).join('')}</details>` : ''}
       </div>` : ''}
-      ${allegati.length ? `<div style="margin-top:10px" class="allegati-list">${allegati.map(a => renderAllegatoItem(a, false, canManage)).join('')}</div>` : ''}
+      ${allegati.length ? `<div style="margin-top:10px" class="allegati-list">${allegati.map(a => renderAllegatoItem(a, false, canManage, { k: 'scadenze', r: s.id })).join('')}</div>` : ''}
     </div>
   </div>`;
 }
@@ -173,7 +173,7 @@ function renderModalScadenza(d) {
           </div>
           <input type="file" id="file-input" multiple accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx,.odt,.ods,.txt,.csv" style="display:none">
           <div id="allegati-pending"></div>
-          ${d?.allegati?.length ? `<div class="allegati-list" style="margin-top:8px">${d.allegati.map(f => renderAllegatoItem(f, false)).join('')}</div>` : ''}
+          ${d?.allegati?.length ? `<div class="allegati-list" style="margin-top:8px">${d.allegati.map(f => renderAllegatoItem(f, false, true, { k: 'scadenze', r: d.id })).join('')}</div>` : ''}
         </div>
         <label class="casella-email" for="sc-promemoria">
           <input type="checkbox" id="sc-promemoria" ${d?.promemoria === false ? '' : 'checked'}>

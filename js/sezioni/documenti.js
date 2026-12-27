@@ -102,10 +102,10 @@ function renderDocumentoCard(d, canManage) {
           <button class="btn btn-danger btn-sm" data-del-documento="${id}" title="Elimina" aria-label="Elimina il documento">🗑</button>
         </div>` : ''}
       </div>
-      ${attuale ? `<div style="margin-top:10px" class="allegati-list">${renderAllegatoItem(docFile(attuale), false, false)}</div>` : ''}
+      ${attuale ? `<div style="margin-top:10px" class="allegati-list">${renderAllegatoItem(docFile(attuale), false, false, { k: 'documenti', r: d.id })}</div>` : ''}
       ${vecchie.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;color:var(--accent);padding:4px 0">Versioni precedenti (${vecchie.length})</summary>
         ${vecchie.map(a => `<div style="margin-top:6px"><div style="font-size:12px;color:var(--text2)">${[a.data ? 'del ' + dataItaliana(a.data) : '', a.validoFino ? 'valida fino al ' + dataItaliana(a.validoFino) : ''].filter(Boolean).map(esc).join(' · ')}</div>
-        <div class="allegati-list">${renderAllegatoItem(docFile(a), false, canManage)}</div></div>`).join('')}
+        <div class="allegati-list">${renderAllegatoItem(docFile(a), false, canManage, { k: 'documenti', r: d.id })}</div></div>`).join('')}
       </details>` : ''}
     </div>
   </div>`;

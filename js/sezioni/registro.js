@@ -35,7 +35,14 @@ const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSin
   validoFino: 'Valido fino al', riservato: 'Solo amministratori' };
 const REG_EURO = ['preventivo', 'consuntivo', 'importo', 'budgetPrevisto', 'budgetEffettivo'];
 // Campi tecnici, senza significato per chi legge.
-const REG_NASCOSTI = ['id', 'edificioId', 'color', 'emailLower', 'uid', 'superAdmin', 'ricGruppoId', 'pianoRataN'];
+const REG_NASCOSTI = ['id', 'edificioId', 'color', 'emailLower', 'uid', 'superAdmin', 'ricGruppoId', 'pianoRataN', 'aggiornatoDa', 'aggiornatoIl'];
+
+// Chi ha fatto la modifica. Le voci delle impostazioni precedenti al 27/12/2026 non hanno l'autore a parte:
+// quando c'è, è tra i valori cambiati.
+function regAutoreUid(e) {
+  const da = e.collection === 'impostazioni' ? e.changes?.aggiornatoDa?.to : null;
+  return e.actorUid || (typeof da === 'string' ? da : null);
+}
 
 function regPersona(id) {
   const c = state.condomini.find(x => String(x.id) === String(id));
@@ -139,7 +146,7 @@ function registroDettagliHtml(e) {
 }
 
 function regCorrisponde(e, tipo, chi) {
-  if (chi && e.actorUid !== chi) return false;
+  if (chi && regAutoreUid(e) !== chi) return false;
   if (!tipo) return true;
   const diRuolo = String(e.type || '').startsWith('role.');
   if (tipo === 'ruoli') return diRuolo;
@@ -193,7 +200,7 @@ function renderRegistro() {
   const inVista = trovate.slice(0, r.mostrate);
   const autori = new Map();
   getCondominiEdificio().forEach(c => { if (c.uid) autori.set(c.uid, regChi(c.uid)); });
-  r.voci.forEach(e => { if (e.actorUid) autori.set(e.actorUid, regChi(e.actorUid)); });
+  r.voci.forEach(e => { const u = regAutoreUid(e); if (u) autori.set(u, regChi(u)); });
   if (r.chi && !autori.has(r.chi)) autori.set(r.chi, regChi(r.chi));
   const opz = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`;
   const conFiltri = r.tipo || r.chi || r.dal || r.al;
@@ -216,7 +223,7 @@ function renderRegistro() {
     ${iniziale ? '<div class="empty" role="status"><p>Caricamento…</p></div>' : ''}
     ${inVista.length ? `<ul class="card reg-lista" aria-label="Modifiche, dalla più recente">${inVista.map(e => `
       <li><div class="reg-quando">${esc(opsWhen(e.at))}</div>
-        <div class="reg-testo"><div><strong>${esc(regChi(e.actorUid))}</strong> ${esc(regFrase(e))}</div>${registroDettagliHtml(e)}</div></li>`).join('')}</ul>` : ''}
+        <div class="reg-testo"><div><strong>${esc(regChi(regAutoreUid(e)))}</strong> ${esc(regFrase(e))}</div>${registroDettagliHtml(e)}</div></li>`).join('')}</ul>` : ''}
     ${!inVista.length && !iniziale && !r.errore && r.finito ? `<div class="empty"><p>${conFiltri ? 'Nessuna modifica con questi filtri.' : 'Nessuna modifica registrata.'}</p></div>` : ''}
     ${!iniziale && !r.errore && !altre && !r.finito && !r.carico ? `<p class="hint">Cercato fino al ${esc(opsWhen(r.voci[r.voci.length - 1]?.at))}: ci sono voci più vecchie.</p>` : ''}
     ${altre || (!r.finito && !iniziale) || r.errore ? `<button class="btn btn-secondary" id="reg-altre" ${r.carico ? 'disabled' : ''}>${r.carico ? 'Caricamento…' : r.errore ? 'Riprova' : altre ? 'Mostra altre' : 'Cerca più indietro'}</button>` : ''}

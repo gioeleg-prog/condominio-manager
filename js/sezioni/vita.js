@@ -157,10 +157,10 @@ function renderVerbaleCard(v, canManage) {
         </div>` : ''}
       </div>
       ${allegati.length ? `<div style="margin-top:10px" class="allegati-list">
-        ${primiAllegati.map(a => renderAllegatoItem(a,false,canManage)).join('')}
+        ${primiAllegati.map(a => renderAllegatoItem(a,false,canManage,{k:'verbali',r:v.id})).join('')}
         ${altriAllegati.length ? `<details style="margin-top:4px">
           <summary style="cursor:pointer;font-size:12px;color:var(--accent);padding:4px 0">+ ${altriAllegati.length} altri allegati</summary>
-          <div class="allegati-list" style="margin-top:6px">${altriAllegati.map(a => renderAllegatoItem(a,false,canManage)).join('')}</div>
+          <div class="allegati-list" style="margin-top:6px">${altriAllegati.map(a => renderAllegatoItem(a,false,canManage,{k:'verbali',r:v.id})).join('')}</div>
         </details>` : ''}
       </div>` : ''}
     </div>
@@ -387,7 +387,7 @@ function renderModalVerbale(d) {
           </div>
           <input type="file" id="file-input" accept="application/pdf" style="display:none">
           <div id="allegati-pending"></div>
-          ${d?.allegati?.length ? `<div style="margin-top:8px"><div style="font-size:12px;color:var(--text2);margin-bottom:6px">${d.allegati.length===1?'Allegato esistente:':`Allegati esistenti (${d.allegati.length}):`}</div><div class="allegati-list">${(d.allegati||[]).map(f=>renderAllegatoItem(f,false)).join('')}</div></div>` : ''}
+          ${d?.allegati?.length ? `<div style="margin-top:8px"><div style="font-size:12px;color:var(--text2);margin-bottom:6px">${d.allegati.length===1?'Allegato esistente:':`Allegati esistenti (${d.allegati.length}):`}</div><div class="allegati-list">${(d.allegati||[]).map(f=>renderAllegatoItem(f,false,true,{k:'verbali',r:d.id})).join('')}</div></div>` : ''}
         </div>
 
         ${renderCasellaEmail('vb-email', isEdit)}
