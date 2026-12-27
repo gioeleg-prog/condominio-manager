@@ -4562,6 +4562,126 @@ describe('UNIT — salvataggi e linea che cade (audit 2026-12-26)', () => {
   });
 });
 
+describe('UNIT — preventivo e nomi degli appartamenti (audit 2026-12-26)', () => {
+  const o = (id, data, titolo, preventivo, consuntivo, extra = {}) => ({ id, data, titolo, categoria: 'pulizie', tipoSpesa: 'ordinaria', preventivo, consuntivo, split: [], edificioId: 1, ...extra });
+  const mk = (spese, now = '2026-12-01T10:00:00', extra = {}) => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, page: 'preventivo', edifici: [{ id: 1, nome: 'E' }], fornitori: [], entrate: [], delibere: [], pendingFiles: [], spese,
+      user: { id: 900, nome: 'Admin', isAdmin: true, canEdit: true, edificioId: 1 },
+      condomini: [{ id: 101, nome: 'Anna', appartamento: 'Int. 1', edificioId: 1 }, { id: 102, nome: 'Bruno', appartamento: 'Int. 2', edificioId: 1 }], ...extra });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    return app;
+  };
+  const trimestri = ['02', '05', '08', '11'];
+  const storico = trimestri.map((m, i) => o(i + 1, `2026-${m}-10`, 'Pulizie', '', '150'));
+  const K = 'o|pulizie|*';
+  const date = (l) => Array.from(l, (s) => s.data).join(' ');
+
+  it('125: nel preventivo conta anche la spesa con il solo consuntivo, nel totale, nelle categorie e nell\'elenco', () => {
+    const app = mk([o(1, '2027-02-01', 'Pulizie', '1000', ''), o(2, '2027-03-01', 'Pulizie', '', '700')], '2027-06-01T10:00:00');
+    const d = app.datiRendiconto(2027, { preventivo: true });
+    assert.deepStrictEqual([d.uscite, d.categorie[0].preventivo, d.registroSpese[1].preventivo], [1700, 1700, 700]);
+    assert.strictEqual(app.datiRendiconto(2027).uscite, 700, 'il rendiconto non cambia');
+  });
+  it('126: la spesa tolta dopo la conferma si mostra e torna solo a richiesta; quella spostata di data non manca', () => {
+    const app = mk(storico), b = app.bozzaPrevVuota(2027);
+    const create = app.numeraSpesePreventivo(2027, app.componiPreventivo(2027, b).spese, new Set());
+    assert.strictEqual(create.length, 4);
+    app.__set('state', { ...app.__get('state'), spese: [...storico, ...create.filter((_, i) => i !== 2).map((s, i) => i === 0 ? { ...s, data: '2027-03-20' } : s)] });
+    let c = app.componiPreventivo(2027, b), r = c.righe[0];
+    assert.deepStrictEqual([date(r.mancano), r.completa, c.spese.length, c.totale], ['2027-08-10', true, 0, 450]);
+    assert.ok(/Manca una spesa prevista/.test(app.tabellaPreventivo('ordinaria', c)));
+    app.scegliVoce(b, K, { ricrea: true }); c = app.componiPreventivo(2027, b);
+    assert.deepStrictEqual([date(c.spese), c.spese[0].preventivo, c.totale], ['2027-08-10', '150', 600]);
+  });
+  it('126: una voce già confermata per intero non segnala nulla', () => {
+    const app = mk(storico), b = app.bozzaPrevVuota(2027);
+    app.__set('state', { ...app.__get('state'), spese: [...storico, ...app.numeraSpesePreventivo(2027, app.componiPreventivo(2027, b).spese, new Set())] });
+    assert.strictEqual(app.componiPreventivo(2027, b).righe[0].mancano.length, 0);
+  });
+  it('127: ad anno iniziato la conferma dice quante spese hanno una data passata', async () => {
+    const app = mk(storico, '2027-06-30T10:00:00'), domande = [];
+    app._fb = app.window._fb = { db: {}, collection: () => 0, where: () => 0, query: () => 0, getDocsFromServer: async () => ({ docs: [] }) };
+    app.chiedi = async (t) => { domande.push(t); return false; };
+    const c = app.componiPreventivo(2027, app.bozzaPrevVuota(2027));
+    await app.confermaPreventivo(async () => c);
+    assert.ok(/2 spese hanno una data già passata \(10\/02\/2027, 10\/05\/2027\)[^\n]*300,00/.test(domande[0]), domande[0]);
+  });
+  it('200: cifra più bassa di quanto già in Spese, o a zero: la riga lo dice', () => {
+    const app = mk([...storico, o(9, '2027-02-10', 'Pulizie', '150', '')]), b = app.bozzaPrevVuota(2027);
+    app.scegliVoce(b, K, { importo: 100 });
+    assert.ok(app.componiPreventivo(2027, b).righe[0].avvisi.some((a) => /Hai scritto [^,]*100,00/.test(a)));
+    const z = mk(storico), bz = z.bozzaPrevVuota(2027);
+    z.scegliVoce(bz, K, { importo: 0 });
+    assert.ok(z.componiPreventivo(2027, bz).righe[0].avvisi.some((a) => /a zero/.test(a)));
+  });
+  it('156: con solo l\'ultima spesa già inserita il resto va sui mesi vuoti, non tutto alla fine', () => {
+    const app = mk([...storico, o(9, '2027-11-10', 'Pulizie', '150', '')]);
+    const s = app.componiPreventivo(2027, app.bozzaPrevVuota(2027)).spese;
+    assert.deepStrictEqual([date(s), s.map((x) => x.preventivo).join()], ['2027-02-10 2027-05-10 2027-08-10', '150,150,150']);
+  });
+  it('194: cambio di condominio con la bozza modificata: senza conferma si resta', async () => {
+    const app = mk(storico); app.render = () => {}; app.save = () => {};
+    app.lasciareBozzaPrev = async () => false;
+    await app.cambiaEdificio(2, true);
+    assert.strictEqual(app.__get('state').edificioAttivo, 1);
+    app.lasciareBozzaPrev = async () => true;
+    await app.cambiaEdificio(2, true);
+    assert.strictEqual(app.__get('state').edificioAttivo, 2);
+  });
+  it('158: "Applica i millesimi" comprende gli anni successivi, non quelli passati', () => {
+    const app = mk([o(1, '2025-05-01', 'P', '10', ''), o(2, '2026-12-05', 'P', '10', ''), o(3, '2027-05-01', 'P', '10', ''), o(4, '2027-06-01', 'P', '10', '10')]);
+    assert.strictEqual(Array.from(app.speseDaRipartireMillesimi(), (s) => s.id).join(), '2,3');
+  });
+
+  // Server finto con le due impostazioni: percorso → contenuto.
+  const conServer = (dati, condomini) => {
+    const app = mk([], undefined, { condomini });
+    const server = { 'buildings/1/impostazioni/millesimi': dati.millesimi, 'buildings/1/impostazioni/affitti': dati.affitti };
+    app._fb = app.window._fb = conTransazione({ db: {}, auth: { currentUser: { uid: 'u' } }, serverTimestamp: () => 'ORA', doc: (_d, ...p) => ({ path: p.join('/') }),
+      getDoc: async (ref) => { if (server.guasto) throw new Error('offline'); const v = server[ref.path]; return { exists: () => !!v, data: () => JSON.parse(JSON.stringify(v)) }; },
+      setDoc: async (ref, d) => { server[ref.path] = JSON.parse(JSON.stringify(d)); } });
+    app.salvati = null; app.save = async (k, v) => { app.salvati = v; return true; };
+    app.domande = []; app.risposta = true; app.chiedi = async (t) => { app.domande.push(t); return app.risposta; };
+    app.scrivi = (apt) => { const c = { 'm-nome': 'Anna', 'm-apt': apt, 'm-email': '', 'm-ruolo': 'lettura', 'm-edificio': '1', 'm-tel': '', 'm-username': '', 'm-ingresso': '' };
+      app.document.getElementById = (id) => (id in c ? { value: c[id] } : null); return app.salvaSchedaCondomino({ data: { id: 101 } }); };
+    return { app, server, mill: () => server['buildings/1/impostazioni/millesimi'].tabelle[0].valori };
+  };
+  const MILL = () => ({ attivo: true, dal: '2026-01-01', categorie: {}, tabelle: [{ id: 'g', nome: 'Generale', valori: { 'int. 1': 500, 'int. 2': 500 } }] });
+  const CASA = () => [{ id: 101, nome: 'Anna', appartamento: 'Int. 1', edificioId: 1 }, { id: 99, nome: 'Aldo', appartamento: 'int. 1', edificioId: 1, disabled: true, dataUscita: '2026-03-01' }, { id: 102, nome: 'Bruno', appartamento: 'Int. 2', edificioId: 1 }];
+
+  it('130: "Int. 1" diventa "Interno 1": millesimi, affitto e schede archiviate seguono il nome, dopo conferma', async () => {
+    const t = conServer({ millesimi: MILL(), affitti: { appartamenti: { 'int. 1': true } } }, CASA());
+    t.app.risposta = false;
+    await t.app.scrivi('Interno 1');
+    assert.ok(t.app.salvati === null && /Generale 500[\s\S]*affitto[\s\S]*Aldo \(archiviato\)/.test(t.app.domande[0]), t.app.domande[0]);
+    assert.deepStrictEqual(t.mill(), { 'int. 1': 500, 'int. 2': 500 });
+    t.app.risposta = true;
+    await t.app.scrivi('Interno 1');
+    assert.deepStrictEqual(t.mill(), { 'int. 2': 500, 'interno 1': 500 });
+    assert.deepStrictEqual(t.server['buildings/1/impostazioni/affitti'].appartamenti, { 'interno 1': true });
+    assert.deepStrictEqual(Array.from(t.app.salvati, (c) => c.appartamento), ['Interno 1', 'Interno 1', 'Int. 2']);
+  });
+  it('130: se il salvataggio delle schede fallisce il nome vecchio conserva i millesimi; senza linea non si salva', async () => {
+    const t = conServer({ millesimi: MILL() }, CASA());
+    t.app.save = async () => false;
+    await t.app.scrivi('Interno 1');
+    assert.strictEqual(t.mill()['int. 1'], 500);
+    const g = conServer({ millesimi: MILL() }, CASA());
+    g.server.guasto = true;
+    await g.app.scrivi('Interno 1');
+    assert.ok(g.app.salvati === null && /Non salvato/.test(g.app.__alerts.join()));
+  });
+  it('130: trasferimento in un appartamento che esiste, o niente di collegato: nessuna domanda', async () => {
+    const t = conServer({ millesimi: MILL() }, CASA());
+    await t.app.scrivi('Int. 2');
+    assert.ok(t.app.domande.length === 0 && t.mill()['int. 1'] === 500 && t.app.salvati[0].appartamento === 'Int. 2');
+    const v = conServer({}, [CASA()[0], CASA()[2]]);
+    await v.app.scrivi('Interno 1');
+    assert.ok(v.app.domande.length === 0 && v.app.salvati[0].appartamento === 'Interno 1');
+  });
+});
+
 describe('UNIT — vendite e delibere corrette dopo (audit 2026-12-26)', () => {
   const Y = 2027;
   const sp = (id, data, extra = {}) => ({ id, data, titolo: 'S' + id, categoria: 'altro', preventivo: '1000', consuntivo: '', edificioId: 1, split: [{ id: 101, perc: 50 }, { id: 102, perc: 50 }], ...extra });

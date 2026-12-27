@@ -47,6 +47,7 @@ async function eseguiMigrazioneEdificioId(targetEdId) {
 // CAMBIO EDIFICIO ATTIVO
 // ===========================
 async function cambiaEdificio(id, closeModal) {
+  if (id !== state.edificioAttivo && !await lasciareBozzaPrev()) { render(); return; }
   save('cm_edificio_attivo', id);
   // Aggiorna subito lo stato visivo
   state.edificioAttivo = id;

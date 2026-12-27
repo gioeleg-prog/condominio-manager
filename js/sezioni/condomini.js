@@ -740,6 +740,8 @@ async function salvaSchedaCondomino(m) {
     if (telefono && telefono !== telPrima && !numeroWa(telefono) && !await chiedi('Il numero "' + telefono + '" non sembra un cellulare: WhatsApp non si potrà aprire per questo condomino.\n\nSalvare lo stesso?', { titolo: 'Cellulare da controllare', conferma: 'Salva lo stesso' })) return;
     const correzione = m.data?.id && edificioId === (inUscita?.edificioId || edificioId) ? correzioneSubentro(inUscita, { dataIngresso, dataUscita }) : null;
     if (correzione && !await chiedi(correzione.testo, { titolo: 'Data del subentro', conferma: correzione.spese.length ? 'Correggi e sposta le quote' : 'Correggi le due schede', pericolo: false })) return;
+    const cambioNome = inUscita && edificioId === inUscita.edificioId ? await cambioNomeAppartamento(inUscita, apt) : null;
+    if (cambioNome === false) return;
     // I permessi veri sono sul server (setUserRole): se la persona ha già fatto
     // il primo accesso e il ruolo cambia, si cambia prima lì. Prima si salvava
     // solo la scheda: l'app le mostrava i pulsanti, ma ogni salvataggio falliva.
@@ -814,15 +816,45 @@ async function salvaSchedaCondomino(m) {
           && chiaveApt(c.appartamento) === chiaveApt(apt) && !uscitoPrima(c) ? { ...c, rappresentante: false } : c);
       }
     }
+    if (cambioNome) {
+      const { da, a } = cambioNome;
+      condomini = condomini.map(c => c.edificioId === edificioId && !c.superAdmin && chiaveApt(c.appartamento) === da ? { ...c, appartamento: apt } : c);
+      try { if (cambioNome.sposta) await spostaDatiAppartamento(edificioId, da, a, false); }
+      catch (e) { avvisa('⚠️ Nome dell\'appartamento non cambiato: millesimi e affitto non si sono spostati. ' + (e.message || e)); return; }
+    }
     if (correzione) {
       condomini = applicaDataSubentro(condomini, correzione);
       const esito = save('cm_condomini', condomini);
       setState({ condomini, modal: null });
       if (await esito === false) return;
+      if (cambioNome?.sposta) await togliNomeVecchio(edificioId, cambioNome);
       return spostaQuoteSubentro(correzione);
     }
-    save('cm_condomini', condomini);
+    const esito = save('cm_condomini', condomini);
     setState({condomini, modal:null});
+    if (cambioNome?.sposta && await esito !== false) await togliNomeVecchio(edificioId, cambioNome);
+}
+
+// L'appartamento prende un nome mai usato e a quello vecchio sono legati millesimi, affitto o altre persone.
+// null = niente da spostare; false = l'utente ha annullato; altrimenti { da, a, sposta }.
+async function cambioNomeAppartamento(c, apt) {
+  const da = chiaveApt(c.appartamento), a = chiaveApt(apt), ed = c.edificioId;
+  if (!da || !a || da === a || !window._fb?.getDoc) return null;
+  const nello = (k) => state.condomini.filter(x => x.id !== c.id && x.edificioId === ed && !x.superAdmin && chiaveApt(x.appartamento) === k);
+  if (nello(a).length) return null; // appartamento che esiste già: la persona si è trasferita
+  let vecchio, nuovo;
+  try { vecchio = await datiAppartamento(ed, da); nuovo = await datiAppartamento(ed, a); }
+  catch (e) { avvisa('⚠️ Non salvato: non riesco a controllare se all\'appartamento sono legati millesimi o affitto. Controlla la connessione e riprova. ' + (e.message || e)); return false; }
+  const altri = nello(da), sposta = vecchio.millesimi.length > 0 || vecchio.affitto;
+  if (nuovo.millesimi.length || nuovo.affitto || (!sposta && !altri.length)) return null;
+  const righe = [vecchio.millesimi.length ? '• millesimi: ' + vecchio.millesimi.map(m => m.nome + ' ' + fmtMill(m.valore)).join(', ') : '',
+    vecchio.affitto ? '• segnato "in affitto"' : '', altri.length ? '• altre schede: ' + altri.map(x => x.nome + (x.disabled ? ' (archiviato)' : '')).join(', ') : ''].filter(Boolean);
+  return await chiedi(`"${c.appartamento}" diventa "${apt}". Prendono il nome nuovo anche:\n${righe.join('\n')}\n\nConferma solo se è lo stesso appartamento con un altro nome. Se invece la persona si è trasferita, annulla.`,
+    { titolo: 'Cambia nome all\'appartamento?', conferma: 'Sì, stesso appartamento', pericolo: false }) ? { da, a, sposta } : false;
+}
+async function togliNomeVecchio(ed, { da, a }) {
+  try { await spostaDatiAppartamento(ed, da, a, true); }
+  catch (e) { avvisa('⚠️ Nome cambiato, ma nelle tabelle millesimali c\'è ancora anche quello vecchio: apri Impostazioni → Tabelle millesimali e controlla il totale. ' + (e.message || e)); }
 }
 
 // ===========================

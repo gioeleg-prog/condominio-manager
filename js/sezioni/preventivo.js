@@ -133,8 +133,8 @@ function componiPreventivo(anno, b) {
   const gia = new Map();
   spesePrevEdificio(anno).forEach(s => {
     const k = rigaDellaChiave(s.preventivoVoce || chiaveVoce(s), divise);
-    const g = gia.get(k) || { k, totale: 0, volte: 0, ultima: '', confermata: false, s, titoli: new Set() };
-    g.titoli.add(chiaveVoce(s));
+    const g = gia.get(k) || { k, totale: 0, volte: 0, ultima: '', confermata: false, s, titoli: new Set(), spese: [] };
+    g.titoli.add(chiaveVoce(s)); g.spese.push(s);
     g.totale = cent2(g.totale + (importoNum(s.preventivo) || importoNum(s.consuntivo))); g.volte++;
     if (s.data > g.ultima) g.ultima = s.data;
     if (s.preventivoVoce) g.confermata = true;
@@ -144,16 +144,25 @@ function componiPreventivo(anno, b) {
   const aggiungi = (r) => {
     const g = gia.get(r.k) || (r.manuale ? [...gia.values()].find(x => x.titoli.has(chiaveVoce({ tipoSpesa: r.tipo, categoria: r.categoria, titolo: r.titolo }))) : null);
     if (g) gia.delete(g.k);
+    const voluto = r.inclusa ? r.importo : 0;
     r.gia = g ? g.totale : 0;
+    r.mesiPresi = new Set((g?.spese || []).map(s => String(s.data).slice(0, 7)));
     // Completa: creata da una conferma, oppure inserita per tutte le volte dell'anno di partenza e per un importo
     // paragonabile. Due spesucce (lampadine, serratura) non bastano a chiudere una categoria da 1.400 €.
     const poco = !!g && !g.confermata && !r.manuale && g.volte >= r.volte && g.totale < r.base / 2;
     r.completa = !!g && (g.confermata || r.manuale || g.volte >= r.volte) && !poco;
     if (poco && r.importo > g.totale) r.avvisi.push(`Per il ${anno} ci sono già ${g.volte} ${g.volte === 1 ? 'spesa' : 'spese'}, ma per soli ${fmt(g.totale)} contro ${fmt(r.base)} del ${base}: controlla l'importo. Se bastano quelle, scrivi ${fmtN(g.totale)}`);
     if (r.completa || (r.gia && !r.inclusa)) r.importo = r.gia; // voce esclusa ma in parte già in Spese: resta solo quella parte
-    else if (r.gia) r.importo = Math.max(r.importo, r.gia);
+    else if (r.gia) {
+      if (r.aMano && voluto < r.gia) r.avvisi.push(`Hai scritto ${fmt(voluto)}, ma in Spese ci sono già ${fmt(r.gia)}: vale quella cifra. Per ridurla, correggi le spese`);
+      r.importo = Math.max(r.importo, r.gia);
+    }
     if (r.gia) r.inclusa = true;
     r.daCreare = r.inclusa && !r.completa ? cent2(r.importo - r.gia) : 0;
+    // Spese di una conferma precedente che non ci sono più (decisione del 2026-12-27): si mostrano, e tornano solo a richiesta.
+    r.mancano = g?.confermata && r.completa ? speseMancanti(anno, r, voluto, g.spese) : [];
+    if (r.ricrea && r.mancano.length) { r.daCreare = cent2(r.mancano.reduce((a, x) => a + x.importo, 0)); r.importo = cent2(r.gia + r.daCreare); }
+    if (r.inclusa && !r.manuale && !(r.importo > 0)) r.avvisi.push('Importo a zero: non crea nessuna spesa');
     r.ultima = g ? g.ultima : '';
     righe.push(r);
   };
@@ -161,7 +170,7 @@ function componiPreventivo(anno, b) {
     const s = scelte.get(v.k) || {};
     const a = vAltro.get(v.k)?.totale || 0;
     const perc = s.perc ?? (b.aumento || 0);
-    const r = { ...v, tipo: 'ordinaria', manuale: false, base: v.totale, altro: a, inclusa: s.inclusa !== false, motivo: s.motivo || '', cadenza: s.cadenza || 'come', singoli: s.singoli,
+    const r = { ...v, tipo: 'ordinaria', manuale: false, base: v.totale, altro: a, inclusa: s.inclusa !== false, motivo: s.motivo || '', cadenza: s.cadenza || 'come', singoli: s.singoli, ricrea: !!s.ricrea,
       aMano: s.importo != null, importo: s.importo != null ? cent2(s.importo) : cent2(v.totale * (1 + perc / 100)), avvisi: [] };
     const nAltro = vAltro.get(v.k)?.volte || 0;
     if (v.aperte) r.avvisi.push(`${fmt(v.aperte)} non ancora a consuntivo nel ${base}: conta il preventivo`);
@@ -172,7 +181,7 @@ function componiPreventivo(anno, b) {
     aggiungi(r);
   });
   (b.manuali || []).forEach(m => aggiungi({ k: m.id, titolo: m.titolo || '', categoria: m.categoria, tipo: m.tipo, manuale: true, base: 0, altro: 0, volte: 0, inclusa: true,
-    importo: cent2(m.importo), motivo: m.motivo || '', cadenza: m.cadenza || 'u06', singoli: m.singoli, orig: null, fornitoreId: null, avvisi: [] }));
+    importo: cent2(m.importo), motivo: m.motivo || '', cadenza: m.cadenza || 'u06', singoli: m.singoli, ricrea: !!m.ricrea, orig: null, fornitoreId: null, avvisi: [] }));
   // Quello che c'è già in Spese e non corrisponde a nessuna riga: conta nel totale, in sola lettura.
   const inserite = [...gia.values()].map(g => ({ k: g.k, titolo: titoloVoce(g.s), categoria: g.s.categoria, tipo: straordinaria(g.s) ? 'straordinaria' : 'ordinaria',
     base: 0, altro: vAltro.get(g.k)?.totale || 0, importo: g.totale, motivo: '', inclusa: true, completa: true, soloLettura: true, daCreare: 0, avvisi: [] }));
@@ -201,13 +210,28 @@ function singoliAMano(date, singoli) {
     && singoli.some(x => Number(x.importo) > 0);
 }
 function singoleSpese(anno, r) {
+  if (r.ricrea && r.mancano?.length) return r.mancano;
   let date = calendarioVoce(anno, r.cadenza, r.cal);
   if (singoliAMano(date, r.singoli)) date = date.map((d, i) => ({ data: d.data, peso: Number(r.singoli[i].importo) }));
-  // Una parte è già inserita: il resto va sulle date successive, senza raddoppiare i mesi già presenti.
-  if (r.gia > 0) { const dopo = date.filter(d => d.data > r.ultima); date = dopo.length ? dopo : [{ data: r.ultima, peso: 1 }]; }
+  // Una parte è già inserita: il resto va sui mesi ancora vuoti (audit 2026-12-26: con solo dicembre già in Spese finiva
+  // tutto a dicembre). Un mese passato e vuoto prima dell'ultima spesa non si riempie: di solito è stato pagato in un altro mese.
+  if (r.gia > 0) {
+    const oggi = ymdLocale(new Date());
+    const vuote = date.filter(d => (d.data > r.ultima || d.data >= oggi) && !r.mesiPresi?.has(d.data.slice(0, 7)));
+    date = vuote.length ? vuote : [{ data: r.ultima, peso: 1 }];
+  }
   if (!date.some(d => d.peso > 0)) date = date.map(d => ({ ...d, peso: 1 })); // mai perdere un importo perché le date rimaste sono a zero
   const importi = dividiImporto(r.daCreare, date.map(d => d.peso));
   return date.map((d, i) => ({ data: d.data, importo: importi[i] }));
+}
+
+// Date previste di una voce già confermata per cui oggi non c'è una spesa: né in quel mese, né con il numero dato alla
+// conferma (una spesa spostata di data non manca).
+function speseMancanti(anno, r, importo, presenti) {
+  if (!(importo > 0)) return [];
+  const mesi = new Set(presenti.map(s => String(s.data).slice(0, 7))), numeri = new Set(presenti.map(s => String(s.id)));
+  const cera = (data) => [0, 1, 2, 3].some(n => numeri.has(String(numeroSpesaPreventivo([state.edificioAttivo, anno, r.k, data].join('|') + '|' + n))));
+  return singoleSpese(anno, { ...r, gia: 0, ricrea: false, daCreare: importo }).filter(x => x.importo > 0 && !mesi.has(x.data.slice(0, 7)) && !cera(x.data));
 }
 
 // Le spese (solo preventivo) che la conferma creerà per una riga.
@@ -265,6 +289,10 @@ async function caricaBozzaPrev() {
   } catch (e) { mia.errore = e.message || String(e); }
   if (_prev === mia && state.page === 'preventivo') render();
 }
+// Cambio di anno o di condominio con la bozza modificata: si chiede prima di perderla.
+async function lasciareBozzaPrev() {
+  return !_prev?.sporca || chiedi('Ci sono modifiche non salvate alla bozza del preventivo. Continuando si perdono.', { titolo: 'Lasciare la bozza?', conferma: 'Continua' });
+}
 // true = salvata (o già salvata). false = non salvata, con il motivo mostrato a schermo.
 async function salvaBozzaPrev(campi) {
   const p = _prev, ed = state.edificioAttivo;
@@ -302,6 +330,13 @@ function differenzaPrev(ora, prima) {
 }
 function percRiga(r) { return r.base ? Math.round((r.importo / r.base - 1) * 1000) / 10 : ''; }
 
+function mancanoVoce(r) {
+  if (!r.mancano?.length) return '';
+  const elenco = r.mancano.map(x => esc(dataItaliana(x.data)) + ' (' + fmt(x.importo) + ')').join(', '), una = r.mancano.length === 1;
+  return r.ricrea ? `<div class="pv-avviso pv-ok">Alla conferma ${una ? 'torna' : 'tornano'}: ${elenco} <button type="button" class="btn btn-secondary btn-sm" data-pv-ricrea="no">Non ${una ? 'ricrearla' : 'ricrearle'}</button></div>`
+    : `<div class="pv-avviso">${una ? 'Manca una spesa prevista' : 'Mancano ' + r.mancano.length + ' spese previste'}: ${elenco}. Se ${una ? 'l\'hai tolta' : 'le hai tolte'} apposta va bene così <button type="button" class="btn btn-secondary btn-sm" data-pv-ricrea="si" aria-label="Ricrea le spese mancanti di ${esc(r.titolo)}">${una ? 'Ricreala' : 'Ricreale'}</button></div>`;
+}
+
 // Riga che unisce più titoli: li elenca e permette di dividerli; riga di una categoria divisa: permette di riunirla.
 // Con spese dell'anno già inserite non si tocca più, per non crearle due volte.
 function uniteODivise(r, c) {
@@ -312,6 +347,8 @@ function uniteODivise(r, c) {
   if (c.divise.has(cat) && r.categoria !== 'altro' && !fermo && sorelle.length > 1 && sorelle[0] === r) return `<div class="pv-unite"><button type="button" class="btn btn-secondary btn-sm" data-pv-unisci="${esc(cat)}">Unisci le ${sorelle.length} righe di questa categoria</button></div>`;
   return '';
 }
+
+const avvisiVoce = (r) => r.avvisi.map(a => `<div class="pv-avviso">⚠ ${esc(a)}</div>`).join('');
 
 function rigaPreventivo(r, c) {
   const k = esc(r.k), nome = esc(r.titolo || 'voce nuova'), cat = getCategorie().find(x => x.id === r.categoria);
@@ -329,7 +366,8 @@ function rigaPreventivo(r, c) {
       ${fermo ? '<div class="pv-avviso pv-ok">✓ Già inserita: si cambia dalla pagina Spese</div>'
         : r.gia ? `<div class="pv-avviso pv-ok">Già inseriti ${fmt(r.gia)}: la conferma aggiunge solo il resto</div>` : ''}
       ${uniteODivise(r, c)}
-      ${r.avvisi.map(a => `<div class="pv-avviso">⚠ ${esc(a)}</div>`).join('')}
+      ${mancanoVoce(r)}
+      <div class="pv-avvisi" aria-live="polite">${avvisiVoce(r)}</div>
       ${fermo ? '' : `<input type="text" class="pv-motivo" data-pv="motivo" maxlength="300" value="${esc(r.motivo)}" placeholder="Motivo o nota (compare nel PDF)" aria-label="Motivo per ${nome}">`}
     </td>
     ${r.tipo === 'ordinaria' ? `<td class="pv-num" data-etichetta="${c.altro}">${r.altro ? fmtN(r.altro) : '—'}</td>
@@ -448,10 +486,9 @@ function bindAzioniPreventivo() {
   const el = (id) => document.getElementById(id);
   caricaBozzaPrev();
   if (el('pv-riprova')) el('pv-riprova').onclick = () => { _prev = null; render(); };
-  const lasciare = async () => !_prev?.sporca || chiedi('Ci sono modifiche non salvate alla bozza. Continuando si perdono.', { titolo: 'Lasciare la bozza?', conferma: 'Continua' });
   if (el('pv-anno')) el('pv-anno').onchange = async (e) => {
     const a = Number(e.target.value);
-    if (!await lasciare()) { render(); return; }
+    if (!await lasciareBozzaPrev()) { render(); return; }
     _prev = null; setState({ preventivoAnno: a });
   };
   if (!el('pv-base')) return;
@@ -470,6 +507,8 @@ function bindAzioniPreventivo() {
       tr.classList.toggle('pv-esclusa', !r.inclusa);
       const metti = (campo, v) => { const i = tr.querySelector(`[data-pv="${campo}"]`); if (i && i !== document.activeElement) i.value = v; };
       metti('importo', r.importo || ''); metti('perc', percRiga(r));
+      const avvisi = tr.querySelector('.pv-avvisi'), testo = r.avvisi.map(a => '⚠ ' + a).join('');
+      if (avvisi && avvisi.textContent !== testo) avvisi.innerHTML = avvisiVoce(r);
       // Il riquadro in cui si sta scrivendo non si ridisegna: si aggiornano solo le altre cifre.
       const volte = tr.querySelector('.pv-volte'), elenco = tr.querySelector('.pv-elenco');
       if (!volte || !elenco) return;
@@ -500,6 +539,7 @@ function bindAzioniPreventivo() {
       Object.assign(man, campi);
       Object.keys(man).forEach(x => { if (man[x] === undefined) delete man[x]; }); // Firestore non accetta undefined
     };
+    tr.querySelectorAll('[data-pv-ricrea]').forEach(x => { x.onclick = () => { scrivi({ ricrea: x.dataset.pvRicrea === 'si' ? true : undefined }); cambiata(true); }; });
     // Importi delle singole spese: il totale della voce diventa la loro somma.
     const quando = tr.querySelector('.pv-date')?.parentElement;
     if (quando) {
@@ -593,9 +633,11 @@ async function confermaPreventivo(pronto) {
   const tot = cent2(c.spese.reduce((a, s) => a + importoNum(s.preventivo), 0));
   const senza = c.spese.filter(s => straordinaria(s)).length;
   const altri = c.spese.filter(s => !straordinaria(s) && avvisiCompetenzaSpesa(s).length).length;
+  const passate = c.spese.filter(s => s.data < ymdLocale(new Date()));
   if (!await chiedi(`Verranno create ${c.spese.length} spese previste per il ${c.anno}, in totale ${fmt(tot)}.\n\nDa quel momento le vedono tutti i condomini ed entrano nel bilancio e nel piano rate. Nessuna email parte da sola.`
     + (senza ? '\n\nPer le straordinarie già deliberate, collega poi la delibera dalla scheda della spesa.' : '')
-    + (altri ? `\n\n${altri} spese hanno una ripartizione da ricontrollare per un cambio di condomino.` : ''),
+    + (altri ? `\n\n${altri} spese hanno una ripartizione da ricontrollare per un cambio di condomino.` : '')
+    + (passate.length ? `\n\n⚠️ ${passate.length === 1 ? 'Una spesa ha' : passate.length + ' spese hanno'} una data già passata (${[...new Set(passate.map(s => dataPdf(s.data)))].sort((a, b) => a.split('/').reverse().join() < b.split('/').reverse().join() ? -1 : 1).slice(0, 6).join(', ')}${new Set(passate.map(s => s.data)).size > 6 ? '…' : ''}), in totale ${fmt(cent2(passate.reduce((a, s) => a + importoNum(s.preventivo), 0)))}: le paga chi faceva parte del condominio in quel giorno. Se non le vuoi, annulla e cambia "Quando" o metti a zero quelle date.` : ''),
   { titolo: `Confermi il preventivo ${c.anno}?`, conferma: 'Crea le spese', pericolo: false })) return;
   // Mentre la finestra era aperta qualcun altro può aver confermato: si ricontrolla prima di creare.
   const usati = await controlla();
@@ -604,6 +646,7 @@ async function confermaPreventivo(pronto) {
   const esito = save('cm_spese', spese);
   setState({ spese });
   if (!await esito) return; // il motivo del rifiuto è già a schermo e lo stato è tornato com'era
+  if (_prev?.b) [..._prev.b.voci, ..._prev.b.manuali].forEach(v => { delete v.ricrea; }); // ricreate: la richiesta è esaurita
   await salvaBozzaPrev({ confermatoIl: ymdLocale(new Date()) });
   render();
   avvisa(`✅ Preventivo ${c.anno} confermato: create ${c.spese.length} spese previste.`);
