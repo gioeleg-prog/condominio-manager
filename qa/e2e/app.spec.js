@@ -227,7 +227,8 @@ test.describe('Telefono', () => {
     const problemi = sorveglia(page);
     await accedi(page, 'admin1@qa.test');
     const menu = page.locator('.sidebar');
-    const voce = menu.locator('[data-page="vita"]');
+    const voce = menu.locator('[data-page="documenti"]');
+    await expect(page.locator('.bottom-nav [data-page="documenti"]')).toHaveCount(0);
     await expect(menu).not.toBeInViewport();
     await page.locator('#btn-hamburger').tap();
     await expect(menu).toHaveClass(/\bopen\b/);
@@ -238,7 +239,7 @@ test.describe('Telefono', () => {
     await expect(menu).not.toBeInViewport();
     await page.locator('#btn-hamburger').tap();
     await voce.tap();
-    await expect.poll(() => page.evaluate(() => state.page)).toBe('vita');
+    await expect.poll(() => page.evaluate(() => state.page)).toBe('documenti');
     await expect(menu).not.toBeInViewport();
     expect(problemi).toEqual([]);
   });
