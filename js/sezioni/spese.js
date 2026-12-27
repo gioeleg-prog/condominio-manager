@@ -185,6 +185,13 @@ function splitPerOccorrenza(split, data, dataBase, edificioId) {
   return [...righe.entries()].map(([id, cent]) => ({ ...(extra.get(id) || { locked: false }), id, perc: cent / 100 }));
 }
 
+// Ripartizione di un'occorrenza della serie. Con un lavoro deliberato la competenza è alla data della delibera,
+// uguale per tutte le rate: la ripartizione resta com'è anche dopo una vendita. Altrimenti segue la data.
+function splitDellaSerie(base, occorrenza) {
+  const da = dataCompetenzaSpesa(base), a = dataCompetenzaSpesa(occorrenza);
+  return da === a ? base.split : splitPerOccorrenza(base.split, a, da, base.edificioId);
+}
+
 function generaOccorrenze(spesaBase, fineStr) {
   const freq = spesaBase.frequenza || 'mensile';
   if (!fineStr) return []; // data fine obbligatoria
@@ -215,7 +222,7 @@ function generaOccorrenze(spesaBase, fineStr) {
       // copiassero, toglierne uno da una lo toglierebbe da tutte (QA-CONS-027).
       allegati: [],
       // La ripartizione segue la data di ciascuna occorrenza (subentri nel corso della serie).
-      ...(spesaBase.split?.length ? { split: splitPerOccorrenza(spesaBase.split, data, spesaBase.data, spesaBase.edificioId) } : {}),
+      ...(spesaBase.split?.length ? { split: splitDellaSerie(spesaBase, { ...spesaBase, data }) } : {}),
       // Le future sono solo preventivo; se la prima aveva solo il consuntivo,
       // quell'importo diventa il preventivo delle successive (prima restavano a zero).
       preventivo: spesaBase.preventivo || spesaBase.consuntivo || '',
@@ -555,7 +562,7 @@ function renderModalSpesa(d) {
   const _tabMill = _millOn ? (d?.tabellaMillesimi || tabellaPerCategoria(d?.categoria || '')) : '';
   let _notaMill = '';
   if (_millOn && _spesaNuova && millesimiAttiviAlla(_dataSpesa)) {
-    const p = propostaMillesimi(_tabMill, _dataSpesa);
+    const p = propostaMillesimi(_tabMill, _dataRighe);
     if (p) {
       splitData = _righeSplit.map(c => p.split.find(s => s.id === c.id) || { id: c.id, perc: 0, locked: false });
       _notaMill = 'Proposta dai millesimi, tabella "' + p.tabella.nome + '"' + (p.senza.length ? ' · senza millesimi: ' + p.senza.join(', ') : '') + (p.senzaRappresentante.length ? ' · manca il rappresentante di: ' + p.senzaRappresentante.join(', ') + ' (peso diviso tra i suoi condomini)' : '') + '. Puoi modificarla.';
@@ -628,9 +635,9 @@ function renderModalSpesa(d) {
             <label>Fornitore</label>
             <select id="m-fornitore">
               <option value="">— Nessun fornitore —</option>
-              ${(state.fornitori||[]).filter(f=>!f.disabled && (!f.edificioId||f.edificioId===getUserEdificio(state.user))).map(f=>{
+              ${(state.fornitori||[]).filter(f=>f.id===d?.fornitoreId || (!f.disabled && (!f.edificioId||f.edificioId===getUserEdificio(state.user)))).map(f=>{
                 const cat = CATEGORIE_FORNITORE.find(c=>c.id===f.categoria)||{icon:'📦'};
-                return `<option value="${f.id}" ${f.id===d?.fornitoreId?'selected':''}>${esc(cat.icon)} ${esc(f.nome)}</option>`;
+                return `<option value="${f.id}" ${f.id===d?.fornitoreId?'selected':''}>${esc(cat.icon)} ${esc(f.nome)}${f.disabled ? ' (archiviato)' : ''}</option>`;
               }).join('')}
             </select>
             <p class="hint">Facoltativo — collega la spesa a un fornitore</p>
@@ -1166,7 +1173,12 @@ async function salvaSchedaSpesa(m) {
       // (se la ricorrenza è cambiata quelle sono già state rigenerate dai nuovi valori).
       else if (document.getElementById('m-serie-applica')?.checked) {
         const succ = new Set(occorrenzeSuccessive(m.data).map(s => s.id));
-        spese = spese.map(s => succ.has(s.id) ? { ...s, titolo, descrizione: desc, categoria: cat, tipoSpesa: tipo, preventivo: prev || '', fornitoreId, split: splitPerOccorrenza(split, s.data, data, item.edificioId) } : s);
+        spese = spese.map(s => {
+          if (!succ.has(s.id)) return s;
+          const nuova = { ...s, titolo, descrizione: desc, categoria: cat, tipoSpesa: tipo, preventivo: prev || '', fornitoreId };
+          if (delibereRifId) nuova.delibereRifId = delibereRifId; else delete nuova.delibereRifId;
+          return { ...nuova, split: splitDellaSerie(item, nuova) };
+        });
       }
     } else {
       spese = [...state.spese, item];
@@ -1200,7 +1212,7 @@ function renderBoxSerie(d) {
     <div style="font-weight:600;font-size:13px;margin-bottom:.4rem">🔁 Serie: ${succ.length} ${succ.length === 1 ? 'occorrenza successiva' : 'occorrenze successive'} non ancora consuntivate (fino al ${esc(fino)})</div>
     <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer">
       <input type="checkbox" id="m-serie-applica" style="width:16px;height:16px;margin-top:2px">
-      <span>Applica anche a quelle le modifiche di titolo, descrizione, categoria, tipo, preventivo, fornitore e ripartizione. Date, consuntivi e allegati di ciascuna restano com'erano.</span>
+      <span>Applica anche a quelle le modifiche di titolo, descrizione, categoria, tipo, delibera collegata, preventivo, fornitore e ripartizione. Date, consuntivi e allegati di ciascuna restano com'erano.</span>
     </label>
     <button type="button" class="btn btn-secondary btn-sm" id="btn-serie-elimina" style="margin-top:.6rem;color:var(--red)">🗑 Elimina le ${succ.length} successive</button>
   </div>`;

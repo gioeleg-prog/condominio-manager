@@ -346,7 +346,7 @@ function ripartizioneAMano(s) {
     if (uguale(new Map(presenti.map((c, i) => [c.id, pu[i]])))) return false;
   }
   for (const t of tabelleMillesimi(ed)) {
-    const p = propostaMillesimi(t.id, s.data, ed);
+    const p = propostaMillesimi(t.id, dataCompetenzaSpesa(s), ed);
     if (p && uguale(mappa(p.split))) return false;
   }
   return true;
@@ -372,7 +372,8 @@ function calcolaApplicazioneMillesimi() {
     if (ripartizioneAMano(s)) { saltate.push({ spesa: s, motivo: 'a-mano' }); continue; }
     // Tabella scelta nella spesa, se esiste ancora; altrimenti quella della categoria.
     const tabId = tabelleMillesimi().some(t => t.id === s.tabellaMillesimi) ? s.tabellaMillesimi : tabellaPerCategoria(s.categoria);
-    const p = propostaMillesimi(tabId, s.data);
+    // Lavoro deliberato: i millesimi vanno a chi c'era alla delibera, non a chi c'è il giorno della spesa.
+    const p = propostaMillesimi(tabId, dataCompetenzaSpesa(s));
     if (!p) { saltate.push({ spesa: s, motivo: 'senza-tabella' }); continue; }
     const importo = parseFloat(s.preventivo) || 0;
     const nAttivi = condominiDellaSpesa(s).length;

@@ -4135,6 +4135,98 @@ describe('UNIT — lavori straordinari con delibera: competenza alla data della 
   });
 });
 
+describe('UNIT — conti e millesimi: competenza alla delibera, chi è uscito, fornitore archiviato (audit 2026-12-26)', () => {
+  const rossi = { id: 201, nome: 'Rossi', appartamento: 'Int. 1', edificioId: 1, dataUscita: '2027-06-01' };
+  const bianchi = { id: 202, nome: 'Bianchi', appartamento: 'Int. 1', edificioId: 1, dataIngresso: '2027-06-01' };
+  const dora = { id: 203, nome: 'Dora', appartamento: 'Int. 2', edificioId: 1 };
+  const meta = [{ id: 201, perc: 50 }, { id: 203, perc: 50 }];
+  const tetto = (extra = {}) => ({ id: 1, data: '2027-04-15', titolo: 'Tetto', categoria: 'tetto', tipoSpesa: 'straordinaria', preventivo: '1000', consuntivo: '', edificioId: 1, delibereRifId: 77, split: meta, ...extra });
+  const mk = (extra = {}, now = '2027-10-15T12:00:00') => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: 2027, filterAnni: [2027], pendingFiles: [],
+      user: { id: 203, nome: 'Dora', isAdmin: true, canEdit: true, edificioId: 1 }, condomini: [rossi, bianchi, dora],
+      delibere: [{ id: 77, descrizioneSintetica: 'Tetto', dataApprovazione: '2027-02-01', stato: 'approvata', edificioId: 1 }], spese: [], entrate: [], ...extra });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    return app;
+  };
+  const chi = (s) => Array.from(s.split.filter((x) => x.perc > 0).map((x) => x.id)).sort().join(',');
+
+  it('119: lavoro deliberato a rate: dopo la vendita le quote restano al venditore; senza delibera seguono la data', () => {
+    const serie = { ricorrente: true, frequenza: 'bimestrale' };
+    const con = mk().generaOccorrenze(tetto(serie), '2027-12-31');
+    assert.strictEqual(con.length, 4);
+    for (const o of con) assert.strictEqual(chi(o), '201,203', o.data);
+    const senza = mk().generaOccorrenze(tetto({ ...serie, delibereRifId: null }), '2027-12-31');
+    for (const o of senza) assert.strictEqual(chi(o), '202,203', o.data);
+  });
+  it('119: "Applica anche alle successive" copia la delibera collegata e la toglie se non c\'è più', async () => {
+    for (const [scelta, attesa, quote] of [['77', 77, '201,203'], ['', undefined, '202,203']]) {
+      const prima = tetto({ ricorrente: true, frequenza: 'bimestrale', ricorrenzaFine: '2027-06-30', ricGruppoId: 'g', delibereRifId: scelta ? undefined : 77 });
+      const poi = { ...prima, id: 2, data: '2027-06-15' };
+      const app = mk({ page: 'spese', spese: [prima, poi], modal: { type: 'spesa', data: prima } }, '2027-03-01T12:00:00');
+      const campi = { 'm-titolo': { value: 'Tetto' }, 'm-cat': { value: 'tetto' }, 'm-tipo': { value: 'straordinaria' }, 'm-prev': { value: '1000' }, 'm-cons': { value: '' }, 'm-data': { value: prima.data },
+        'm-ricorrente': { checked: true }, 'm-freq': { value: 'bimestrale' }, 'm-freq-fine': { value: '2027-06-30' }, 'm-delibera-rif': { value: scelta }, 'm-serie-applica': { checked: true } };
+      app.document.getElementById = (id) => campi[id] || null;
+      app.document.querySelectorAll = (sel) => sel === '.split-perc-inp' ? meta.map((x) => ({ dataset: { cid: String(x.id) }, value: String(x.perc) })) : [];
+      app.chiedi = async () => true;
+      let salvate = null; app.save = (k, v) => { salvate = v; };
+      await app.salvaSchedaSpesa(app.__get('state').modal);
+      const s = salvate.find((x) => x.id === 2);
+      assert.strictEqual(s.delibereRifId, attesa);
+      assert.strictEqual(chi(s), quote);
+    }
+  });
+  it('112: "Applica i millesimi" assegna un lavoro deliberato a chi c\'era alla delibera, non a chi ha comprato dopo', () => {
+    const app = mk({ page: 'impostazioni', spese: [tetto({ data: '2027-09-20', split: [] })] });
+    app.__get('_millesimi')[1] = { attivo: true, dal: '2027-01-01', categorie: {}, tabelle: [{ id: 't1', nome: 'Generale', valori: { 'int. 1': 600, 'int. 2': 400 } }] };
+    const { nuove } = app.calcolaApplicazioneMillesimi();
+    assert.strictEqual(nuove.length, 1);
+    assert.strictEqual(nuove[0].split.find((x) => x.id === 201).perc, 60);
+    assert.ok(!nuove[0].split.some((x) => x.id === 202));
+    app.__get('state').spese = [tetto({ data: '2027-09-20', split: nuove[0].split })];
+    assert.strictEqual(app.ripartizioneAMano(app.__get('state').spese[0]), false, 'la proposta appena applicata non è "a mano"');
+  });
+  it('124: straordinaria dal 2027 senza delibera: avviso anche senza nessun subentro; con la delibera no', () => {
+    const app = mk({ condomini: [{ id: 1, nome: 'A', edificioId: 1 }, { id: 2, nome: 'B', edificioId: 1 }] });
+    const split = [{ id: 1, perc: 50 }, { id: 2, perc: 50 }];
+    const righe = app.avvisiCompetenzaSpesa(tetto({ split, delibereRifId: null }));
+    assert.strictEqual(righe.length, 1);
+    assert.match(righe[0], /senza delibera collegata/);
+    assert.strictEqual(app.avvisiCompetenzaSpesa(tetto({ split })).length, 0);
+  });
+  it('149: il fornitore archiviato resta scelto nella sua spesa e non compare nelle altre', () => {
+    const app = mk({ page: 'spese', fornitori: [{ id: 5, nome: 'Vecchia Ditta', categoria: 'altro', edificioId: 1, disabled: true }] });
+    assert.match(app.renderModalSpesa(tetto({ fornitoreId: 5 })), /<option value="5" selected>[^<]*Vecchia Ditta \(archiviato\)/);
+    assert.ok(!app.renderModalSpesa(null).includes('Vecchia Ditta'));
+  });
+  const ricalcola = async (condomini, entrate, spese) => {
+    const app = mk({ condomini, entrate, spese });
+    let salvate = null; app.save = (k, v) => { salvate = v; };
+    const btn = {};
+    app.document.getElementById = (id) => (id === 'btn-conferma-rate-piano' ? btn : null);
+    app.document.querySelectorAll = () => [];
+    app.bindAzioniEntrate();
+    await btn.onclick();
+    return salvate;
+  };
+  const rata = (extra = {}) => ({ id: 50, condominoId: 201, importo: '450', importoPrevisto: '450', data: '2027-01-10', descrizione: 'Piano rate 2027 - Rata 1 (Gen)', categoria: 'quote', edificioId: 1, previsionale: true, pianoRataAuto: true, pianoAnno: 2027, pianoRataN: 1, ...extra });
+  const pulizie = { id: 9, data: '2027-12-20', titolo: 'Pulizie', categoria: 'pulizie', tipoSpesa: 'ordinaria', preventivo: '900', consuntivo: '', edificioId: 1 };
+  it('120: la rata scaduta di chi è uscito resta sua, con la scheda archiviata o con la sola data di uscita', async () => {
+    for (const chiEsce of [rossi, { ...rossi, disabled: true }]) {
+      const dopo = await ricalcola([chiEsce, bianchi, dora], [rata()], [pulizie]);
+      const r = dopo.find((e) => e.id === 50);
+      assert.ok(r, 'rata tolta');
+      assert.deepStrictEqual([r.importo, r.data, !!r.fuoriCompetenza], ['450', '2027-01-10', false]);
+    }
+  });
+  it('120: la rata con scadenza dopo l\'uscita va a zero; la sua parte di un lavoro deliberato no', async () => {
+    const dopo = await ricalcola([rossi, bianchi, dora], [rata({ data: '2027-11-10' })], [pulizie]);
+    assert.strictEqual(dopo.find((e) => e.id === 50).importo, '');
+    const lavoro = await ricalcola([rossi, bianchi, dora], [rata({ data: '2027-11-10' })], [tetto({ data: '2027-12-20' })]);
+    assert.ok(parseFloat(lavoro.find((e) => e.id === 50).importo) > 0, 'quota del lavoro azzerata');
+  });
+});
+
 // 2026-12-26: due difetti del piano rate trovati simulando il 2027. Nessun dato reale.
 describe('UNIT — piano rate: quota non attribuita con due subentri e rate distribuite', () => {
   const Y = 2027;
@@ -4288,6 +4380,127 @@ describe('UNIT — piano rate con la cassa di partenza in rosso', () => {
     assert.strictEqual(p.debitoPartenza, 0);
     assert.deepStrictEqual(Array.from(p.rate.map((r) => r.importoTotale)), [400, 400, 400]);
     assert.ok(!mk({ spese: future }).renderPianoRateBox(Y, true).includes('rosso'));
+  });
+});
+
+// Decisioni del 2026-12-27: le rate chiedono solo quanto manca, la differenza va sulle rate che restano,
+// chi è uscito paga i lavori deliberati quando era proprietario. Dati inventati.
+describe('UNIT — piano rate: quanto manca davvero', () => {
+  const Y = 2027;
+  const cond = [{ id: 101, nome: 'Anna', edificioId: 1 }, { id: 102, nome: 'Bruno', edificioId: 1 }, { id: 104, nome: 'Dora', edificioId: 1 }];
+  const spesa = (id, data, importo, extra = {}) => ({ id, data, titolo: 'S' + id, categoria: 'altro', tipoSpesa: 'ordinaria', preventivo: String(importo), consuntivo: '', edificioId: 1, ...extra });
+  const versa = (id, condominoId, importo, data, extra = {}) => ({ id, condominoId, importo: String(importo), data, edificioId: 1, categoria: 'quote', ...extra });
+  const mk = (extra = {}, now = '2027-01-02T10:00:00') => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], fornitori: [], page: 'entrate', filterAnno: Y, filterAnni: [Y], delibere: [],
+      user: { id: 102, nome: 'Bruno', isAdmin: true, canEdit: true, edificioId: 1 }, condomini: cond, spese: [], entrate: [], ...extra });
+    return app;
+  };
+  const cent = (n) => Math.round(n * 100) / 100;
+  const tot = (p) => cent(p.rate.reduce((a, r) => a + r.importoTotale, 0));
+  const di = (p, id) => cent(p.rate.reduce((a, r) => a + (r.perCondomino.find((c) => c.id === id)?.importo || 0), 0));
+  const conferma = async (app) => {
+    let salvate = null; app.save = (k, v) => { salvate = v; };
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    const btn = {};
+    app.document.getElementById = (id) => (id === 'btn-conferma-rate-piano' ? btn : null);
+    app.document.querySelectorAll = () => [];
+    app.bindAzioniEntrate();
+    await btn.onclick();
+    return salvate;
+  };
+  const previste = (l) => l.filter((e) => e.previsionale);
+  const somma = (l) => cent(l.reduce((a, e) => a + (parseFloat(e.importo) || 0), 0));
+
+  it('113: 1.000 € in cassa e 1.200 € di spese: le rate chiedono 200 €, in parti uguali se sono tutti alla pari', () => {
+    const app = mk({ spese: [spesa(1, '2027-12-01', 1200)], entrate: cond.map((c, i) => versa(i + 1, c.id, i ? 333.33 : 333.34, '2026-05-01')) });
+    const p = app.calcolaPianoRate(Y);
+    assert.strictEqual(p.daChiedere, 200);
+    assert.strictEqual(tot(p), 200);
+    for (const c of cond) assert.ok(Math.abs(di(p, c.id) - 66.67) <= 0.03, c.nome + ' ' + di(p, c.id));
+    const h = app.renderPianoRateBox(Y, true);
+    assert.ok(h.includes('200,00') && /spese [^<]*1200,00[^<]*già in cassa [^<]*1000,00/.test(h), h.slice(0, 1500));
+  });
+  it('113: chi ha già versato di più riceve rate più basse', () => {
+    const p = mk({ spese: [spesa(1, '2027-12-01', 1200)], entrate: [versa(1, 101, 300, '2026-05-01')] }).calcolaPianoRate(Y);
+    assert.strictEqual(tot(p), 900);
+    [[101, 100], [102, 400], [104, 400]].forEach(([id, q]) => assert.ok(Math.abs(di(p, id) - q) <= 0.03, id + ' ' + di(p, id)));
+  });
+  it('101: rata 1 pagata e spese aumentate: la differenza va sulle rate 2 e 3, la rata pagata non si tocca', async () => {
+    const auto = (id, c, n, importo, data, previsionale) => versa(id, c, importo, data, { previsionale, pianoRataAuto: true, pianoAnno: Y, pianoRataN: n });
+    const entrate = [];
+    cond.forEach((c, i) => { entrate.push(auto(10 + i, c.id, 1, 100, '2027-01-02', false), auto(20 + i, c.id, 2, 100, '2027-05-01', true), auto(30 + i, c.id, 3, 100, '2027-09-01', true)); });
+    const app = mk({ spese: [spesa(1, '2027-12-01', 1500)], entrate }, '2027-03-05T10:00:00'); // il preventivo era 900
+    const p = app.calcolaPianoRate(Y);
+    assert.deepStrictEqual(Array.from(p.rate.map((r) => r.n)), [2, 3]);
+    assert.strictEqual(p.rate[0].data, '2027-05-01', 'resta la data già annunciata');
+    assert.ok(Math.abs(p.rate[0].importoTotale - p.rate[1].importoTotale) <= 0.02);
+    const dopo = await conferma(app);
+    assert.strictEqual(somma(dopo), 1500);
+    assert.strictEqual(somma(dopo.filter((e) => !e.previsionale)), 300);
+    assert.deepStrictEqual(Array.from(previste(dopo).map((e) => e.id)).sort(), [20, 21, 22, 30, 31, 32], 'stessi record, aggiornati');
+  });
+  it('101: rata pagata solo da alcuni: chi non l\'ha pagata la tiene, e nessuno paga due volte', async () => {
+    const auto = (id, c, n, importo, data, previsionale) => versa(id, c, importo, data, { previsionale, pianoRataAuto: true, pianoAnno: Y, pianoRataN: n });
+    const app = mk({ spese: [spesa(1, '2027-12-01', 1500)], entrate: [auto(10, 101, 1, 100, '2027-01-02', false), auto(11, 102, 1, 100, '2027-01-02', true), auto(12, 104, 1, 100, '2027-01-02', true)] }, '2027-03-05T10:00:00');
+    assert.ok(app.renderPianoRateBox(Y, true).includes('2 rate già chieste e non ancora incassate'));
+    const dopo = await conferma(app);
+    for (const c of cond) assert.ok(Math.abs(somma(dopo.filter((e) => e.condominoId === c.id)) - 500) <= 0.02, c.nome);
+    assert.deepStrictEqual([11, 12].map((id) => { const e = dopo.find((x) => x.id === id); return [e.importo, e.data]; }), [['100', '2027-01-02'], ['100', '2027-01-02']]);
+  });
+  it('anno intero: pagando a turno e ricalcolando ogni mese, versato + previsto è sempre pari alle spese e nessuno supera la sua quota', async () => {
+    let entrate = [], spese = ['03', '06', '09', '12'].map((m, i) => spesa(i + 1, `2027-${m}-20`, 300.01 + i * 100));
+    for (let m = 1; m <= 11; m++) {
+      const oggi = `2027-${String(m).padStart(2, '0')}-03`;
+      spese = spese.map((s) => (s.data < oggi && !s.consuntivo ? { ...s, consuntivo: s.preventivo } : s));
+      if (m === 5) spese = [...spese, spesa(50, '2027-11-10', 250)];
+      const app = mk({ spese, entrate }, oggi + 'T10:00:00');
+      if (app.calcolaPianoRate(Y).coperto === false) entrate = Array.from(await conferma(app));
+      const totale = cent(spese.reduce((a, s) => a + parseFloat(s.preventivo), 0));
+      assert.ok(Math.abs(somma(entrate) - totale) <= 0.15, oggi + ': ' + somma(entrate) + ' invece di ' + totale);
+      for (const c of cond) { const x = somma(entrate.filter((e) => e.condominoId === c.id)); assert.ok(Math.abs(x - totale / 3) <= 0.15, `${oggi} ${c.nome}: ${x} invece di ${cent(totale / 3)}`); }
+      // Ogni mese paga una persona diversa la sua prima rata scaduta.
+      const chi = cond[m % 3].id;
+      const sua = entrate.filter((e) => e.previsionale && e.condominoId === chi && e.data <= oggi).sort((a, b) => a.data.localeCompare(b.data))[0];
+      if (sua) entrate = entrate.map((e) => (e.id === sua.id ? { ...e, previsionale: false, data: oggi } : e));
+    }
+  });
+  it('116: a fine anno meno rate e mai una dopo il 31 dicembre', () => {
+    for (const [now, n] of [['2027-12-27', 1], ['2027-12-10', 1], ['2027-11-20', 2], ['2027-10-20', 3]]) {
+      const app = mk({ spese: [spesa(1, '2027-12-31', 1200)], entrate: [versa(1, 101, 700, '2027-01-05')] }, now + 'T10:00:00');
+      const p = app.calcolaPianoRate(Y);
+      assert.strictEqual(p.rate.length, n, now);
+      assert.ok(p.rate.every((r) => r.data <= '2027-12-31'), now);
+      assert.strictEqual(tot(p), 500, now);
+    }
+  });
+  it('117 e 118: spese degli anni chiusi e versamenti a mano si segnalano con l\'importo, senza cambiare le rate', () => {
+    const base = { spese: [spesa(1, '2027-12-01', 900)] };
+    const app = mk({ spese: [...base.spese, spesa(2, '2026-11-10', 420)], entrate: [versa(7, 101, 150, '2027-06-01', { previsionale: true })] });
+    const h = app.renderPianoRateBox(Y, true);
+    assert.ok(h.includes('1 spesa di anni già chiusi ancora senza consuntivo: € 420,00') || /1 spesa di anni già chiusi ancora senza consuntivo: [^<]*420,00/.test(h), h.slice(0, 1500));
+    assert.ok(/1 versamento previsto inserito a mano per il 2027: [^<]*150,00/.test(h));
+    assert.strictEqual(tot(app.calcolaPianoRate(Y)), tot(mk(base).calcolaPianoRate(Y)));
+    assert.ok(!/anni già chiusi|a mano per il/.test(mk(base).renderPianoRateBox(Y, true)));
+  });
+  it('121: la parte del lavoro deliberato va al venditore uscito, con la scheda archiviata o no; il resto solo segnalato', () => {
+    const delibere = [{ id: 77, descrizioneSintetica: 'Tetto', dataApprovazione: '2027-02-01', stato: 'approvata', edificioId: 1 }];
+    const spese = [spesa(1, '2027-12-01', 1200, { tipoSpesa: 'straordinaria', delibereRifId: 77 }), spesa(2, '2027-05-01', 300)];
+    const esiti = [false, true].map((disabled) => {
+      const condomini = [{ ...cond[0], dataUscita: '2027-06-01', disabled }, cond[1], cond[2], { id: 105, nome: 'Elia', edificioId: 1, dataIngresso: '2027-06-01' }];
+      const p = mk({ condomini, spese, delibere }, '2027-07-05T10:00:00').calcolaPianoRate(Y);
+      return [di(p, 101), di(p, 102), di(p, 104), di(p, 105), p.totNonAttribuito, p.nonAttribuitoDettaglio.map((x) => x.nome + ' ' + x.importo).join()];
+    });
+    // Chi è uscito aveva già pagato la prima rata: il piano gli chiede solo il resto.
+    const pagata = versa(9, 101, 200, '2027-01-02', { pianoRataAuto: true, pianoAnno: Y, pianoRataN: 1 });
+    const scaduta = versa(8, 102, 100, '2027-01-02', { previsionale: true, pianoRataAuto: true, pianoAnno: Y, pianoRataN: 1 });
+    const oltre = versa(7, 101, 90, '2027-09-02', { previsionale: true, pianoRataAuto: true, pianoAnno: Y, pianoRataN: 1 });
+    const p = mk({ condomini: [{ ...cond[0], dataUscita: '2027-06-01', disabled: true }, cond[1], cond[2]], spese: [spese[0]], delibere, entrate: [pagata, scaduta, oltre] }, '2027-07-05T10:00:00').calcolaPianoRate(Y);
+    [[101, 200], [102, 300], [104, 400]].forEach(([id, q]) => assert.ok(Math.abs(di(p, id) - q) <= 0.03, id + ' ' + di(p, id)));
+    assert.deepStrictEqual(Array.from(p.idTenute), [8], 'la rata con scadenza dopo l\'uscita si ricalcola');
+    [400, 500, 500, 0, 100].forEach((q, i) => assert.ok(Math.abs(esiti[0][i] - q) <= 0.03, i + ': ' + esiti[0][i]));
+    assert.strictEqual(esiti[0][5], 'Anna 100');
+    assert.deepStrictEqual(esiti[1], esiti[0]);
   });
 });
 

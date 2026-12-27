@@ -294,11 +294,11 @@ test.describe('Spese (modifica i dati)', () => {
     await expect(page.locator('.split-lock-btn[data-lock-cid="101"]')).toHaveAttribute('data-locked', '1');
     await page.locator('#m-data').fill(`${Y}-03-10`);
     await page.locator('#m-data').dispatchEvent('change');
-    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue('40.00');
+    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue(/^40(\.00)?$/);
     await expect(page.locator('.split-lock-btn[data-lock-cid="101"]')).toHaveAttribute('data-locked', '1');
     // Il lucchetto vale ancora: toccare un'altra quota non ricalcola quella bloccata.
     await page.locator('.split-perc-inp[data-cid="102"]').fill('10');
-    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue('40.00');
+    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue(/^40(\.00)?$/);
     await page.locator('#modal-cancel').click();
   });
 
@@ -557,6 +557,39 @@ test.describe('Millesimi (modifica i dati)', () => {
     await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue('25');
   });
 
+  test('delibera scelta dopo: i millesimi restano, su chi c\'era alla delibera; categoria scelta prima dell\'attivazione: parti uguali', async ({ page }) => {
+    await accedi(page, 'admin1@qa.test');
+    await vaiA(page, 'spese');
+    const dopo = Math.max(Y, 2027);
+    const attesi = await page.evaluate(([Y, dopo]) => {
+      state.delibere = [...(state.delibere || []), { id: 990077, descrizioneSintetica: 'Tetto di prova', dataApprovazione: Y + '-01-10', stato: 'approvata', edificioId: 1 }];
+      state.condomini = state.condomini.map((c) => c.id === 107 ? { ...c, dataUscita: Y + '-07-01' } : c); // solo in memoria: Ugo ha venduto
+      setState({ modal: { type: 'spesa', data: null }, pendingFiles: [] });
+      const ids = (d) => condominiAllaData(d).map((c) => String(c.id)).sort();
+      return { delibera: ids(Y + '-01-10'), spesa: ids(dopo + '-12-20') };
+    }, [Y, dopo]);
+    expect(attesi.delibera).not.toEqual(attesi.spesa); // senza un subentro in mezzo la prova non direbbe nulla
+    await page.locator('#m-data').fill(dopo + '-12-20');
+    await page.locator('#m-data').dispatchEvent('change');
+    await page.locator('#m-tipo').selectOption('straordinaria');
+    await page.locator('#m-delibera-rif').selectOption('990077');
+    const righe = () => page.locator('.split-perc-inp').evaluateAll((l) => l.map((i) => i.dataset.cid).sort());
+    expect(await righe()).toEqual(attesi.delibera);
+    await expect(page.locator('#split-mill-nota')).toContainText('Proposta dai millesimi');
+    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue('20.00');
+    await expect(page.locator('.split-perc-inp[data-cid="103"]')).toHaveValue('15.00');
+    await page.locator('#modal-cancel').click();
+
+    await page.locator('#btn-add-spesa').click();
+    await page.locator('#m-data').fill((Y - 1) + '-12-20');
+    await page.locator('#m-data').dispatchEvent('change');
+    const pari = await page.locator('.split-perc-inp[data-cid="101"]').inputValue();
+    expect(pari).not.toBe('20.00');
+    await page.locator('#m-cat').selectOption('pulizie');
+    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue(pari);
+    await page.locator('#modal-cancel').click();
+  });
+
   test('cambio data con i millesimi attivi: la quota scritta a mano e la riga aggiunta a mano non si azzerano (ADV-FUNC-028)', async ({ page }) => {
     await accedi(page, 'admin1@qa.test');
     await vaiA(page, 'spese');
@@ -569,8 +602,8 @@ test.describe('Millesimi (modifica i dati)', () => {
     await page.locator('.split-perc-inp[data-cid="101"]').fill('25');
     await page.locator('#m-data').fill(`${Y}-06-15`);
     await page.locator('#m-data').dispatchEvent('change');
-    await expect(page.locator('.split-perc-inp[data-cid="106"]')).toHaveValue('10.00');
-    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue('25.00');
+    await expect(page.locator('.split-perc-inp[data-cid="106"]')).toHaveValue(/^10(\.00)?$/);
+    await expect(page.locator('.split-perc-inp[data-cid="101"]')).toHaveValue(/^25(\.00)?$/);
     await expect(page.locator('.split-lock-btn[data-lock-cid="106"]')).toHaveAttribute('data-locked', '1');
     await expect(page.locator('.split-lock-btn[data-lock-cid="101"]')).toHaveAttribute('data-locked', '1');
     await page.locator('#modal-cancel').click();

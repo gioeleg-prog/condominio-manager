@@ -460,8 +460,8 @@ function confermaAnnoPassato() {
 // Una spesa con ripartizione scritta a mano può assegnare una quota a chi, a
 // quella data, non fa parte del condominio (esce prima, entra dopo), oppure
 // lasciare a zero chi c'è. Lo si segnala al salvataggio: l'amministratore può
-// salvare lo stesso (decisione: avviso, mai blocco). Solo se nel condominio ci
-// sono subentri; conta la data della spesa.
+// salvare lo stesso (decisione: avviso, mai blocco). Le quote si controllano solo se
+// nel condominio ci sono subentri; conta la data di competenza della spesa.
 // La data di uscita è il primo giorno in cui non c'è più: l'ultimo giorno è il precedente.
 function giornoPrima(iso) { const d = new Date(iso.slice(0, 10) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); }
 function dataItaliana(iso) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
@@ -470,13 +470,13 @@ function avvisiCompetenzaSpesa(item) {
   if (!/^\d{4}-\d{2}-\d{2}/.test(item.data || '')) return [];
   const ed = item.edificioId || state.edificioAttivo;
   const tutti = state.condomini.filter(c => c.edificioId === ed && !c.superAdmin);
-  if (!tutti.some(c => c.dataIngresso || c.dataUscita || c.disabled)) return [];
   const righe = [];
   // Lavoro straordinario dal 2027 senza delibera collegata: la competenza segue il giorno della spesa.
   if (item.tipoSpesa === 'straordinaria' && !item.delibereRifId && String(item.data).slice(0, 10) >= COMPETENZA_DELIBERA_DAL) {
     righe.push('• È una spesa straordinaria senza delibera collegata: la competenza segue la data della spesa. Collega la delibera che approva intervento, impresa e prezzo, così il lavoro resta a chi era proprietario alla delibera.');
   }
-  if (!split.length) return righe;
+  // Il resto riguarda i subentri. L'avviso sopra invece serve sempre: la prima vendita può arrivare dopo.
+  if (!split.length || !tutti.some(c => c.dataIngresso || c.dataUscita || c.disabled)) return righe;
   const dataComp = dataCompetenzaSpesa(item);
   const presenti = new Set(condominiAllaData(dataComp, ed).map(c => c.id));
   const quando = dataComp !== String(item.data).slice(0, 10) ? 'alla data della delibera (' + dataItaliana(dataComp) + ')' : 'in questa data';
