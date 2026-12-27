@@ -23,7 +23,7 @@ const REG_AZIONE = { 'record.created': 'ha aggiunto', 'record.updated': 'ha modi
   'record.restored': 'ha ripristinato', 'record.purged': 'ha eliminato definitivamente' };
 const REG_TIPI = [['expenses', 'Spese'], ['payments', 'Versamenti'], ['suppliers', 'Fornitori'], ['members', 'Condomini e contatti'],
   ['ruoli', 'Ruoli e permessi'], ['notices', 'Avvisi'], ['minutes', 'Verbali'], ['works', 'Lavori'], ['resolutions', 'Delibere'], ['deadlines', 'Scadenze'], ['documents', 'Documenti'], ['impostazioni', 'Impostazioni'], ['buildings', 'Scheda del condominio']];
-const REG_IMPOSTAZIONI = { email: 'Email ai condomini', whatsapp: 'WhatsApp', millesimi: 'Tabelle millesimali', affitti: 'Appartamenti in affitto' };
+const REG_IMPOSTAZIONI = { email: 'Email ai condomini', whatsapp: 'WhatsApp', millesimi: 'Tabelle millesimali', affitti: 'Appartamenti in affitto', cassa: 'Fondo cassa minimo' };
 
 const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSintetica: 'Descrizione', categoria: 'Categoria', tipoSpesa: 'Tipo di spesa', tipo: 'Tipo',
   preventivo: 'Preventivo', consuntivo: 'Consuntivo', importo: 'Importo', data: 'Data', previsionale: 'Previsionale', condominoId: 'Condomino', fornitoreId: 'Fornitore',
@@ -35,7 +35,7 @@ const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSin
   indirizzo: 'Indirizzo', riferimento: 'Referente', riferimentoTel: 'Telefono del referente',
   ripetiMesi: 'Si ripete ogni (mesi)', promemoria: 'Avvisa per email', chiusa: 'Conclusa', storicoAggiornamenti: 'Ultima nota',
   validoFino: 'Valido fino al', riservato: 'Solo amministratori',
-  emoji: 'Icona', colore: 'Colore', tabelle: 'Tabelle', categorie: 'Categorie', attivo: 'Attivo', dal: 'In vigore dal', appartamenti: 'Appartamenti', voci: 'Voci', manuali: 'Voci aggiunte a mano', nota: 'Nota',
+  emoji: 'Icona', minimo: 'Importo minimo', colore: 'Colore', tabelle: 'Tabelle', categorie: 'Categorie', attivo: 'Attivo', dal: 'In vigore dal', appartamenti: 'Appartamenti', voci: 'Voci', manuali: 'Voci aggiunte a mano', nota: 'Nota',
   promemoriaAuto: 'Promemoria automatici', giorniPreavviso: 'Giorni di preavviso', modelli: 'Testi', firma: 'Firma', eventiSpenti: 'Messaggi spenti', annoBase: 'Anno di partenza', aumento: 'Aumento (%)',
   label: 'Nome', valore: 'Contenuto', superAdminEmail: 'Email del Super Admin', superAdminSoloGoogle: 'Solo accesso Google', richiediEmailVerificata: 'Email da confermare' };
 const REG_EURO = ['preventivo', 'consuntivo', 'importo', 'budgetPrevisto', 'budgetEffettivo'];

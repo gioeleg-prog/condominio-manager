@@ -65,6 +65,7 @@ function precaricaImpostazioni(profilo) {
   return Promise.all([
     typeof caricaMillesimi === 'function' ? caricaMillesimi(ed) : null,
     typeof caricaAffitti === 'function' ? caricaAffitti(ed) : null,
+    typeof caricaFondoCassa === 'function' ? caricaFondoCassa(ed) : null,
     typeof caricaImpWa === 'function' && canUserAdmin(profilo) ? caricaImpWa(uid + '/' + ed, ed) : null,
   ]).catch(() => {});
 }

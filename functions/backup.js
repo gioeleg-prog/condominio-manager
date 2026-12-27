@@ -28,15 +28,26 @@ function decode(v) {
   return v;
 }
 
+// Al massimo n richieste insieme: chi arriva dopo aspetta che se ne liberi una.
+function alMassimo(n) {
+  let attive = 0; const attesa = [];
+  return async (fn) => {
+    if (attive >= n) await new Promise((ok) => attesa.push(ok)); else attive++;
+    try { return await fn(); } finally { const altro = attesa.shift(); if (altro) altro(); else attive--; }
+  };
+}
+const INSIEME = 50;
+
 // Legge ricorsivamente una collezione: { docId: { data, subcollections: { nome: {...} } } }
-async function dumpCollection(ref) {
-  const out = {};
-  for (const d of (await ref.get()).docs) {
-    const subs = {};
-    for (const s of await d.ref.listCollections()) subs[s.id] = await dumpCollection(s);
-    out[d.id] = { data: encode(d.data()), ...(Object.keys(subs).length ? { subcollections: subs } : {}) };
-  }
-  return out;
+// Per ogni documento si chiede quali sottocollezioni ha: una domanda alla volta il tempo cresceva con i
+// documenti fino al limite della funzione (audit 2026-12-27), quindi se ne fanno INSIEME per volta.
+async function dumpCollection(ref, turno = alMassimo(INSIEME)) {
+  const docs = (await turno(() => ref.get())).docs;
+  const parti = await Promise.all(docs.map(async (d) => {
+    const nomi = await turno(() => d.ref.listCollections());
+    return Promise.all(nomi.map(async (s) => [s.id, await dumpCollection(s, turno)]));
+  }));
+  return Object.fromEntries(docs.map((d, i) => [d.id, { data: encode(d.data()), ...(parti[i].length ? { subcollections: Object.fromEntries(parti[i]) } : {}) }]));
 }
 
 async function buildBackup(db) {
@@ -111,11 +122,12 @@ const COPIA_NON_CONCLUSA = 'Copia su Google Drive non conclusa (in corso, oppure
 
 async function backupNotturno(db, bucket, { copia, pulisci = async () => {}, now = new Date() } = {}) {
   const status = db.doc('appSettings/backupStatus');
+  const inizio = Date.now();
   let body;
   try {
     const { body: b, ...res } = await runBackup(db, bucket, { now });
     body = b;
-    await status.set({ ok: true, at: new Date(), ...res, error: null, drive: { ok: false, configurata: true, error: COPIA_NON_CONCLUSA, at: new Date() } });
+    await status.set({ ok: true, at: new Date(), ...res, secondi: Math.round((Date.now() - inizio) / 100) / 10, error: null, drive: { ok: false, configurata: true, error: COPIA_NON_CONCLUSA, at: new Date() } });
   } catch (e) {
     console.error('dailyBackup', e);
     await status.set({ ok: false, at: new Date(), error: String(e.message || e).slice(0, 500) }, { merge: true });

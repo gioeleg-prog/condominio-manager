@@ -484,8 +484,17 @@ async function aggiornaVersioni(key, writes) {
   // rilettura (era una richiesta in più per ogni cancellazione), basta
   // dimenticarne la versione.
   writes.filter(([, data]) => data && data._deleted === true).forEach(([ref]) => _versioni[key].delete(ref.path));
-  await Promise.all(writes.filter(([, data]) => !(data && data._deleted === true)).map(async ([ref]) => {
-    try { const snap = await conLinea(() => getDocFromServer(ref)); if (snap.exists()) { _versioni[key].set(ref.path, versioneDi(snap.data())); ricordaAutore(ref.path, snap.data()); } }
+  await Promise.all(writes.filter(([, data]) => !(data && data._deleted === true)).map(async ([ref, data]) => {
+    try {
+      const snap = await conLinea(() => getDocFromServer(ref));
+      if (!snap.exists()) return;
+      const cur = snap.data();
+      // Fra il salvataggio e questa rilettura un altro ha già cambiato la voce: la sua versione non è quella che
+      // si vede qui. Si tiene la vecchia (o una che non combacia mai), così il prossimo salvataggio si ferma
+      // con l'avviso invece di cancellare la sua modifica (audit 2026-12-27).
+      if (data?._updatedBy && cur._updatedBy !== data._updatedBy) { if (!_versioni[key].has(ref.path)) _versioni[key].set(ref.path, 'cambiata da un altro'); return; }
+      _versioni[key].set(ref.path, versioneDi(cur)); ricordaAutore(ref.path, cur);
+    }
     catch (e) { _versioni[key].delete(ref.path); } // versione sconosciuta: nessun controllo, come prima
   }));
 }

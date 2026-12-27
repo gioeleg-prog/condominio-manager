@@ -447,6 +447,25 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
     });
   });
 
+  describe('fondo cassa minimo', () => {
+    const doc = (chi) => chi.doc('buildings/1/impostazioni/cassa');
+    const cfg = (uid, extra = {}) => ({ minimo: 300, aggiornatoDa: uid, aggiornatoIl: now(), ...extra });
+    it('lo imposta solo l\'amministratore del condominio; lo legge tutto il condominio', async () => {
+      await assertSucceeds(doc(admin()).set(cfg('u_admin')));
+      await assertSucceeds(doc(admin()).set(cfg('u_admin', { minimo: 0 })));
+      await assertSucceeds(doc(member()).get());
+      await assertFails(doc(ctx('u_m2', { role: 'member', buildingId: '2' })).get());
+      await assertFails(doc(editor()).set(cfg('u_editor')));
+      await assertFails(doc(member()).set(cfg('u_member')));
+      await assertFails(doc(ctx('u_a2', { role: 'adminEdificio', buildingId: '2' })).set(cfg('u_a2')));
+    });
+    it('solo un numero da 0 a un milione, firmato', async () => {
+      for (const minimo of [-1, 1000001, '300', null]) await assertFails(doc(admin()).set(cfg('u_admin', { minimo })));
+      await assertFails(doc(admin()).set(cfg('u_admin', { altro: 1 })));
+      await assertFails(doc(admin()).set(cfg('u_editor')));
+    });
+  });
+
   describe('appartamenti in affitto', () => {
     const cfg = (uid, extra = {}) => ({ appartamenti: { 'int. 1': true }, aggiornatoDa: uid, aggiornatoIl: now(), ...extra });
     it('li modifica solo l\'amministratore; li legge tutto il condominio', async () => {

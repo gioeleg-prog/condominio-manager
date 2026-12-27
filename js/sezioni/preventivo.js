@@ -436,7 +436,7 @@ function riepilogoPreventivo(c, b) {
     ${b.pdfIl && Math.abs(b.pdfTotale - c.totale) > 0.005 ? `<div class="alert alert-warning" style="font-size:13px">Il totale è cambiato rispetto all'ultimo PDF (${esc(dataItaliana(b.pdfIl))}: ${fmt(b.pdfTotale)}). Se l'avevi già mandato, preparane uno nuovo.</div>` : ''}
     <details class="card pv-quote"><summary>Quota indicativa di ciascuno e rate</summary>
       <ul>${quote.map(r => `<li><span>${esc(r.nome)}${r.appartamento ? ` <small>${esc(r.appartamento)}</small>` : ''}</span><strong>${fmt(r.dovuto)}</strong></li>`).join('') || '<li>Nessuna quota.</li>'}</ul>
-      <p class="hint">Rate indicative dell'intero condominio: ${rate}${rate.endsWith('.') ? '' : '.'} Le rate vere si creano poi in Entrate / Quote.</p>
+      <p class="hint">Rate indicative dell'intero condominio: ${rate}${rate.endsWith('.') ? '' : '.'}${piano.fondo ? ` Comprendono il fondo cassa minimo di ${fmt(piano.fondo)}, da lasciare sempre in cassa.` : ''} Le rate vere si creano poi in Entrate / Quote.</p>
     </details>`;
 }
 
@@ -498,7 +498,7 @@ function bindAzioniPreventivo() {
     p.sporca = true;
     if (ridisegna) { render(); return; }
     const c = componiPreventivo(anno, p.b), aperto = document.querySelector('.pv-quote')?.open;
-    el('pv-riepilogo').innerHTML = riepilogoPreventivo(c, p.b);
+    el('pv-riepilogo').innerHTML = conMemoRender(() => riepilogoPreventivo(c, p.b)); // stessa memoria del disegno: senza, a ogni cifra si rifacevano da capo i conti di tutti
     if (aperto) document.querySelector('.pv-quote').open = true;
     el('pv-stato').textContent = 'Modifiche non salvate';
     document.querySelectorAll('[data-prev-riga]').forEach(tr => {

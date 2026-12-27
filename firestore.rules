@@ -447,10 +447,11 @@ service cloud.firestore {
       //  - email: promemoria automatici delle rate (letti solo dagli amministratori);
       //  - whatsapp: testi dei messaggi, firma ed eventi spenti (solo amministratori);
       //  - millesimi: tabelle millesimali (lette da tutto il condominio, per l'anagrafica);
+      //  - cassa: fondo cassa minimo (letto da tutto il condominio, per l'avviso in Dashboard);
       //  - affitti: appartamenti in affitto (letti da tutto il condominio, per l'estratto conto);
       //  - preventivoAAAA: bozza del preventivo di un anno, riservata agli amministratori fino alla conferma.
       match /impostazioni/{docId} {
-        allow read: if canAdmin(buildingId) || (docId in ['millesimi', 'affitti'] && inBuilding(buildingId));
+        allow read: if canAdmin(buildingId) || (docId in ['millesimi', 'affitti', 'cassa'] && inBuilding(buildingId));
         allow create, update: if canAdmin(buildingId)
           && request.resource.data.aggiornatoDa == request.auth.uid
           && request.resource.data.aggiornatoIl == request.time
@@ -470,6 +471,10 @@ service cloud.firestore {
                 && request.resource.data.firma is string && request.resource.data.firma.size() <= 100
                 && request.resource.data.eventiSpenti is list
                 && request.resource.data.eventiSpenti.hasOnly(['rendiconto', 'avviso', 'verbale', 'promemoria']))
+            || (docId == 'cassa'
+                && request.resource.data.keys().hasOnly(['minimo', 'aggiornatoDa', 'aggiornatoIl'])
+                && request.resource.data.minimo is number
+                && request.resource.data.minimo >= 0 && request.resource.data.minimo <= 1000000)
             || (docId == 'affitti'
                 && request.resource.data.keys().hasOnly(['appartamenti', 'aggiornatoDa', 'aggiornatoIl'])
                 && request.resource.data.appartamenti is map && request.resource.data.appartamenti.size() <= 300)

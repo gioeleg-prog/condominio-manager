@@ -33,6 +33,7 @@ function renderOra() {
   }
   if (typeof assicuraMillesimi === 'function') assicuraMillesimi();
   if (typeof assicuraAffitti === 'function') assicuraAffitti();
+  if (typeof assicuraFondoCassa === 'function') assicuraFondoCassa();
   if (typeof assicuraWhatsApp === 'function') assicuraWhatsApp();
   applyA11y(app);
   bindApp();

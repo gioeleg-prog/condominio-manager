@@ -378,6 +378,7 @@ function renderImpostazioni() {
 
     ${canUserAdmin(state.user) ? renderSezioneEmail() : ''}
     ${canUserAdmin(state.user) ? renderSezioneWhatsApp() : ''}
+    ${canUserAdmin(state.user) ? renderSezioneFondoCassa() : ''}
     ${canUserAdmin(state.user) ? renderSezioneMillesimi() : ''}
     ${canUserAdmin(state.user) ? renderSezioneAffitti() : ''}
 
@@ -765,6 +766,7 @@ function renderModalCategoria(d) {
 function bindAzioniImpostazioni() {
   bindSezioneEmail();
   bindSezioneWhatsApp();
+  bindSezioneFondoCassa();
   bindSezioneMillesimi();
   bindSezioneAffitti();
   // Gestione edifici

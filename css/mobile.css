@@ -68,6 +68,11 @@
   .allegato-btn { min-width: 36px; min-height: 36px; font-size: 16px; }
   .bnav-item { min-width: 44px; min-height: 44px; }
 
+  /* Dashboard: i riquadri fuori dallo schermo si calcolano quando ci si arriva. Il primo disegno teneva fermo il
+     telefono oltre un secondo, quasi tutto per misurare testi e simboli che non si vedono ancora (audit 2026-12-27).
+     Il grafico è escluso: il suo riquadro dei valori esce dai bordi. */
+  .dash > :nth-child(n+4):not(.graf) { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+
   /* Input touch */
   input, select, textarea { font-size: 16px !important; /* prevents iOS zoom */ }
 }

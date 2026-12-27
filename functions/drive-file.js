@@ -32,13 +32,16 @@ const credenziali = (credJson) => {
 };
 
 // Google a volte risponde 429 o 5xx: un secondo tentativo dopo una pausa.
-async function chiama(url, opz, cosa, pausaMs = 2000) {
+async function chiama(url, opz, cosa, pausaMs) {
+  return json(await chiamaGrezza(url, opz, pausaMs), cosa);
+}
+async function chiamaGrezza(url, opz, pausaMs = 2000) {
   let r = await fetch(url, opz);
   if (r.status === 429 || r.status >= 500) {
     await new Promise((ok) => setTimeout(ok, pausaMs));
     r = await fetch(url, opz);
   }
-  return json(r, cosa);
+  return r;
 }
 
 async function elencoDrive(token, idCartella, signal) {
@@ -86,6 +89,7 @@ function pianoCopia(archivio, drive, oggi) {
 async function caricaFile(token, idCartella, a, signal) {
   let dati;
   try { [dati] = await a.f.download(); } catch (e) { if (e.code === 404) return null; throw e; } // tolto nel frattempo
+  if (dati.length > GRANDE) return caricaGrande(token, idCartella, a, dati, signal);
   const confine = 'confine' + crypto.randomBytes(12).toString('hex');
   const corpo = Buffer.concat([
     Buffer.from(`--${confine}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: a.name, parents: [idCartella] })}\r\n--${confine}\r\nContent-Type: ${a.mime.replace(/[^\w.+/-]/g, '')}\r\n\r\n`),
@@ -94,8 +98,32 @@ async function caricaFile(token, idCartella, a, signal) {
   const r = await chiama(`${UPLOAD}/files?uploadType=multipart&fields=id,size,md5Checksum`, {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': `multipart/related; boundary=${confine}` }, body: corpo, signal,
   }, 'Caricamento');
+  return verificato(r, dati);
+}
+function verificato(r, dati) {
   if (!r.id || r.md5Checksum !== crypto.createHash('md5').update(dati).digest('hex')) throw new Error('Caricamento incompleto: il contenuto registrato dal Drive non corrisponde');
   return dati.length;
+}
+
+// Oltre 5 MB Google non accetta di norma il caricamento in un colpo solo (audit 2026-12-27; i documenti arrivano
+// a 10): si apre una sessione, si riceve un indirizzo e il contenuto si manda lì. Se va male (429 o 5xx) si
+// ricomincia una volta con una sessione nuova.
+const GRANDE = 5 * 1024 * 1024;
+async function caricaGrande(token, idCartella, a, dati, signal, pausaMs = 2000) {
+  for (let tentativo = 1; ; tentativo++) {
+    const s = await chiamaGrezza(`${UPLOAD}/files?uploadType=resumable&fields=id,size,md5Checksum`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json; charset=UTF-8',
+        'X-Upload-Content-Type': a.mime.replace(/[^\w.+/-]/g, ''), 'X-Upload-Content-Length': String(dati.length) },
+      body: JSON.stringify({ name: a.name, parents: [idCartella] }), signal,
+    });
+    if (!s.ok) await json(s, 'Caricamento (apertura)');
+    const dove = s.headers.get('location') || '';
+    // Il contenuto va solo a Google, qualunque cosa ci sia nella risposta.
+    if (!/^https:\/\/([\w-]+\.)*googleapis\.com\//.test(dove)) throw new Error('Caricamento: Google non ha indicato dove mandare il file');
+    const r = await fetch(dove, { method: 'PUT', body: dati, signal });
+    if ((r.status === 429 || r.status >= 500) && tentativo === 1) { await new Promise((ok) => setTimeout(ok, pausaMs)); continue; }
+    return verificato(await json(r, 'Caricamento'), dati);
+  }
 }
 
 // Ritorna l'esito (solo numeri). Gli errori sul singolo file si contano e non fermano gli altri.

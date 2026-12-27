@@ -565,7 +565,7 @@ function quoteCambiate(prima, dopo) {
 // La sequenza e la registrazione degli esiti sono in backupNotturno (backup.js).
 // Ripristino: scripts/restore-backup.js.
 // ═══════════════════════════════════════════════════════════════
-exports.dailyBackup = onSchedule({ schedule: '0 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 300, secrets: [DRIVE_BACKUP] }, async () => {
+exports.dailyBackup = onSchedule({ schedule: '0 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB', secrets: [DRIVE_BACKUP] }, async () => {
   await backupNotturno(db, getStorage().bucket(), {
     pulisci: purgeOldClientErrors,
     copia: (body, giorno) => copiaSuDrive(DRIVE_BACKUP.value(), body, giorno),

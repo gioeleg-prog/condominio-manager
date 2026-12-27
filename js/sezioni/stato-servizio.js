@@ -157,7 +157,7 @@ function renderOpsSection() {
   const b = ops.backup;
   const backupHtml = b === undefined ? `<p class="hint">Mostra l'esito dell'ultimo backup automatico notturno.</p>`
     : b === null ? `<div class="alert alert-warning" style="font-size:13px">Nessun backup automatico eseguito finora (il primo parte alle 3 di notte).</div>`
-    : b.ok ? `<div class="alert alert-success" style="font-size:13px">✅ Ultimo backup: <strong>${esc(opsWhen(b.at))}</strong> — ${esc(b.docs)} documenti, ${esc(b.sizeKB)} KB (<code>${esc(b.file)}</code>). Si conservano 30 giorni di copie.</div>${opsDriveHtml(b.drive)}`
+    : b.ok ? `<div class="alert alert-success" style="font-size:13px">✅ Ultimo backup: <strong>${esc(opsWhen(b.at))}</strong> — ${esc(b.docs)} documenti, ${esc(b.sizeKB)} KB${b.secondi ? `, fatto in ${esc(Number(b.secondi).toLocaleString('it-IT'))} secondi` : ''} (<code>${esc(b.file)}</code>). Si conservano 30 giorni di copie.</div>${opsDriveHtml(b.drive)}`
     : `<div class="alert alert-danger" style="font-size:13px">⚠️ Ultimo backup NON riuscito (${esc(opsWhen(b.at))}): ${esc(b.error)}</div>`;
   const fileHtml = b === undefined ? '' : opsFileHtml(ops.file);
 

@@ -543,8 +543,23 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       assert.ok(await verify(admin), 'dopo il ripristino i dati non combaciano');
       assert.ok((await admin.doc('appdata/cm_config').get()).exists);
       await new Promise((r) => setTimeout(r, 4000));
-      const falsi = (await admin.collection('auditEvents').get()).docs.map((d) => d.data()).filter((e) => e.type === 'record.created').map((e) => e.collection + '/' + e.recordId);
+      const giaNelBackup = new Set(Object.keys(backup.collections.auditEvents || {})); // voci vere di prima, tornate con il ripristino
+      const falsi = (await admin.collection('auditEvents').get()).docs.filter((d) => !giaNelBackup.has(d.id)).map((d) => d.data()).filter((e) => e.type === 'record.created').map((e) => e.collection + '/' + e.recordId);
       assert.deepStrictEqual(falsi, [], 'il ripristino ha generato eventi di creazione');
+    });
+    it('BAK-07 più documenti insieme, mai oltre 50 richieste: stesso contenuto e stesso ordine', async () => {
+      const finto = (path, livello) => ({ id: path.split('/').pop(), path, get: async () => ({ docs: Array.from({ length: livello ? 7 : 130 }, (_, i) => ({ id: 'd' + i, data: () => ({ n: i }), ref: { listCollections: async () => {
+        attive++; massimo = Math.max(massimo, attive); await new Promise((r) => setTimeout(r, 2)); attive--;
+        return livello ? [] : [finto(path + '/d' + i + '/figli', 1)];
+      } } })) }) });
+      let attive = 0, massimo = 0;
+      const b = await backupLib.buildBackup({ listCollections: async () => [finto('radice', 0)] });
+      assert.strictEqual(b.docs, 130 + 130 * 7);
+      assert.ok(massimo > 10 && massimo <= 50, 'insieme: ' + massimo);
+      assert.deepStrictEqual(Object.keys(b.collections.radice).slice(0, 3), ['d0', 'd1', 'd2']);
+      assert.deepStrictEqual(b.collections.radice.d129.subcollections.figli.d6, { data: { n: 6 } });
+      const rotto = { listCollections: async () => [{ id: 'x', get: async () => ({ docs: [{ id: 'a', data: () => ({}), ref: { listCollections: async () => { throw new Error('rete'); } } }] }) }] };
+      await assert.rejects(backupLib.buildBackup(rotto), /rete/, 'un documento non letto fa fallire il backup, non lo lascia a metà');
     });
     it('BAK-02 tiene 30 giorni di copie e cancella le più vecchie', async () => {
       await bucket().file('backups/2020-01-01.json').save('{}');
@@ -593,6 +608,7 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       const dopo = await status();
       assert.strictEqual(dopo.ok, true);
       assert.deepStrictEqual([dopo.drive.ok, dopo.drive.error], [true, undefined]);
+      assert.ok(dopo.secondi >= 0 && dopo.secondi < 60, 'durata: ' + dopo.secondi);
       assert.ok(!('body' in dopo), 'il contenuto del backup non va nell\'esito');
 
       await backupLib.backupNotturno(admin, bucket(), { copia: async () => { throw new Error('Google Drive non ha risposto entro 120 secondi'); } });
@@ -773,6 +789,42 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       await modifica(await as('admin1@qa.test'), 103, { nome: 'Marta M.' }); // scrittura successiva qualunque
       await new Promise((r) => setTimeout(r, 4000));
       assert.deepStrictEqual(await claimsOf('u-member1'), { role: 'editor', buildingId: '1' });
+    });
+  });
+
+  // Audit 2026-12-27: i permessi stanno fuori dal database, quindi un ripristino non li riporta indietro da solo.
+  describe('permessi dopo un ripristino', () => {
+    it('PERM-09 si riportano alle schede ripristinate, solo in meno, anche se il ruolo risulta assegnato dopo', async () => {
+      await new Promise((r) => setTimeout(r, 3000)); // trigger delle prove precedenti
+      const { riallineaDopoRipristino } = fnReq('./permessi')._test;
+      const claims = async (uid) => (await adminAuth().getUser(uid)).customClaims || {};
+      const scheda = admin.doc('buildings/1/members/103'), ruolo = admin.doc('roles/u-member1');
+      const [s0, r0, c0] = [(await scheda.get()).data(), (await ruolo.get()).data(), await claims('u-member1')];
+      const daQui = Date.now();
+      try {
+        // Scheda del backup (condomino semplice, scritta tempo fa); account promosso dopo quel backup.
+        await scheda.set({ ...s0, isAdmin: false, canEdit: false, disabled: false, dataUscita: null, _deleted: false, uid: 'u-member1', _updatedAt: new Date(daQui - 86400000), _restoredAt: new Date() });
+        await new Promise((r) => setTimeout(r, 3000));
+        await adminAuth().setCustomUserClaims('u-member1', { role: 'adminEdificio', buildingId: '1' });
+        await ruolo.set({ role: 'adminEdificio', buildingId: '1', updatedAt: new Date() });
+        const altri = { admin: await claims('u-admin1'), editor: await claims('u-editor1'), sup: await claims('u-super') };
+        const e = await riallineaDopoRipristino('prova');
+        assert.deepStrictEqual(e.ridotti.filter((x) => x.uid === 'u-member1'), [{ uid: 'u-member1', da: 'adminEdificio', a: 'member' }]);
+        assert.deepStrictEqual(await claims('u-member1'), { role: 'member', buildingId: '1' });
+        assert.deepStrictEqual({ admin: await claims('u-admin1'), editor: await claims('u-editor1'), sup: await claims('u-super') }, altri, 'gli altri non cambiano');
+        assert.deepStrictEqual((await riallineaDopoRipristino('prova')).ridotti, [], 'la seconda volta non c\'è più niente da fare');
+        // La scheda dice di più: si elenca, non si alza da solo.
+        await scheda.update({ isAdmin: true });
+        assert.deepStrictEqual((await riallineaDopoRipristino('prova')).daAlzare.filter((x) => x.uid === 'u-member1'), [{ uid: 'u-member1', da: 'member', a: 'adminEdificio', buildingId: '1' }]);
+        assert.strictEqual((await claims('u-member1')).role, 'member');
+        // Scheda cancellata: nessun permesso.
+        await scheda.update({ _deleted: true });
+        await riallineaDopoRipristino('prova');
+        assert.ok(!(await claims('u-member1')).role);
+      } finally {
+        await scheda.set(s0); await new Promise((r) => setTimeout(r, 3000));
+        if (r0) await ruolo.set(r0); await adminAuth().setCustomUserClaims('u-member1', c0);
+      }
     });
   });
 
@@ -1527,10 +1579,10 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
   const metti = (nome, testo, tipo = 'application/pdf') => bucket().file(P + nome).save(Buffer.from(testo), { contentType: tipo, resumable: false });
   const leggi = async (nome) => (await bucket().file(P + nome).download())[0].toString();
   const vero = global.fetch;
-  let drive, guasto, caricamenti;
+  let drive, guasto, caricamenti, sessioni;
   beforeEach(async () => {
     await bucket().deleteFiles({ prefix: 'buildings/', force: true });
-    drive = new Map(); guasto = () => null; caricamenti = 0;
+    drive = new Map(); guasto = () => null; caricamenti = 0; sessioni = new Map();
     const ris = (x, status = 200) => new Response(status === 204 ? null : typeof x === 'string' || Buffer.isBuffer(x) ? x : JSON.stringify(x), { status });
     global.fetch = async (url, opz = {}) => {
       const u = String(url?.url || url);
@@ -1539,6 +1591,18 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
       const g = guasto(u, opz); if (g) return g;
       if (u.startsWith('https://oauth2')) return ris({ access_token: 't' });
       if (u.includes('/about?')) return ris({ storageQuota: { limit: String(15 * 2 ** 30), usage: String(5 * 2 ** 30) } });
+      if (u.includes('uploadType=resumable') && opz.method === 'POST') {
+        const dove = u + '&upload_id=s' + (sessioni.size + 1);
+        sessioni.set(dove, { meta: JSON.parse(opz.body), mime: opz.headers['X-Upload-Content-Type'], attesi: Number(opz.headers['X-Upload-Content-Length']) });
+        return new Response('', { status: 200, headers: { location: dove } });
+      }
+      if (sessioni.has(u)) {
+        caricamenti++;
+        const { meta, mime, attesi } = sessioni.get(u), dati = Buffer.from(opz.body), id = 'd' + (drive.size + 1) + '-' + caricamenti;
+        assert.strictEqual(dati.length, attesi);
+        drive.set(id, { id, name: meta.name, size: String(dati.length), md5Checksum: crypto.createHash('md5').update(dati).digest('hex'), mimeType: mime, createdTime: new Date().toISOString(), appProperties: {}, dati });
+        return ris(drive.get(id));
+      }
       if (u.includes('/upload/')) {
         caricamenti++;
         const corpo = Buffer.from(opz.body), testo = corpo.toString('latin1'), fine = testo.indexOf('\r\n\r\n', testo.indexOf('\r\n\r\n') + 4) + 4;
@@ -1568,6 +1632,23 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
     await f.delete();
     assert.strictEqual((await df.ripristinaFile(cred, bucket(), { conferma: true })).ripristinati, 1);
     assert.strictEqual((await f.getMetadata())[0].metadata?.condiviso, undefined);
+  });
+  it('file sopra i 5 MB: caricamento a sessione, un secondo tentativo dopo un errore di Google, il contenuto va solo a Google', async () => {
+    const grande = Buffer.alloc(6 * 1024 * 1024, 7), f = bucket().file(P + '9_grande.pdf');
+    await f.save(grande, { contentType: 'application/pdf', resumable: false });
+    await metti('8_piccolo.pdf', 'piccolo');
+    let guasti = 1;
+    guasto = (u, o) => (o.method === 'PUT' && guasti-- > 0 ? new Response('occupato', { status: 503 }) : null);
+    assert.strictEqual((await copia()).copiati, 2);
+    assert.strictEqual(sessioni.size, 2, 'una sessione nuova dopo l\'errore; il file piccolo non ne usa');
+    const copiato = [...drive.values()].find((d) => d.name === P + '9_grande.pdf');
+    assert.ok(copiato.dati.equals(grande) && copiato.mimeType === 'application/pdf');
+    assert.strictEqual((await copia()).copiati, 0, 'già copiato: non si ripete');
+    await f.save(Buffer.alloc(6 * 1024 * 1024, 8), { contentType: 'application/pdf', resumable: false });
+    let altrove = false;
+    guasto = (u, o) => { if (o.method === 'PUT') altrove = true; return u.includes('uploadType=resumable') && o.method === 'POST' ? new Response('', { status: 200, headers: { location: 'https://googleapis.com.example.test/x' } }) : null; };
+    const e = await copia();
+    assert.deepStrictEqual([e.copiati, e.errori, altrove], [0, 1, false]);
   });
   it('file sostituito: non rimette una versione a caso, le elenca e ripristina quella scelta; una presente si può solo scaricare', async () => {
     await metti('1_a.pdf', 'prima versione'); await copia();

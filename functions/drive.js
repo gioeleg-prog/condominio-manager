@@ -19,7 +19,7 @@
 // Ripristino: scaricare il .json.gz dal Drive e usare scripts/restore-backup.js.
 //
 // Tempo massimo: tutta la copia deve finire entro LIMITE_MS (2 minuti, contro i
-// 5 della funzione); oltre, le chiamate a Google vengono interrotte e la copia
+// 9 della funzione); oltre, le chiamate a Google vengono interrotte e la copia
 // risulta "non riuscita" invece di bloccare la funzione fino al suo arresto.
 const zlib = require('zlib');
 

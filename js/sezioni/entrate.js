@@ -550,7 +550,7 @@ function calcolaPianoRate(anno, nRate = 3) {
     .filter(s => annoDi(s.data)===anno)
     .filter(s => importoNum(s.consuntivo)===0 && importoNum(s.preventivo)>0);
 
-  const uscite = speseAperte.map(s => {
+  const usciteSpese = speseAperte.map(s => {
     // Data locale (new Date('AAAA-MM-GG') è mezzanotte UTC, cioè l'1 o le 2 di notte
     // in Italia: una spesa del 31 finiva nel grafico del mese dopo).
     const [ya, ma, ga] = String(s.data).split('-').map(Number);
@@ -559,14 +559,25 @@ function calcolaPianoRate(anno, nRate = 3) {
     return { data:d, importo:parseFloat(s.preventivo) };
   }).sort((a,b)=>a.data-b.data);
 
-  const totDaRaccogliere = Math.round(uscite.reduce((a,u)=>a+u.importo,0)*100)/100;
+  const totDaRaccogliere = Math.round(usciteSpese.reduce((a,u)=>a+u.importo,0)*100)/100;
+
+  // Fondo cassa minimo del condominio (js/sezioni/fondo-cassa.js, richiesta del 2026-12-27): soldi da tenere
+  // sempre in cassa. Si mettono da parte subito, come una spesa del primo giorno: da lì in poi "sotto zero" vuol
+  // dire "sotto il fondo", per il calcolo di quanto chiedere e per le date. Quel che manca al fondo va sulla prima rata.
+  // Sotto 1 € è solo l'arrotondamento delle rate: non si chiede nulla (come per il rosso di cassa).
+  const fondoImpostato = fondoCassaMinimo(edId);
+  const fondo = !debitoPartenza && cassaIniziale < fondoImpostato && fondoImpostato - cassaIniziale < 1 ? cassaIniziale : fondoImpostato;
+  const mancaFondo = Math.round(Math.max(0, fondo - cassaIniziale) * 100) / 100;
+  const uscite = fondo > 0 ? [{ data: new Date(inizio), importo: fondo, fondo: true }, ...usciteSpese] : usciteSpese;
+  const totConFondo = Math.round((totDaRaccogliere + fondo) * 100) / 100;
 
   // Quanto chiedono le rate: le spese ancora aperte meno i soldi già in cassa e quelli già chiesti
-  // (decisione del 2026-12-27: con 1.000 € in cassa e 1.200 € di spese si chiedono 200 €).
-  const daChiedere = Math.round(Math.max(0, totDaRaccogliere - cassaIniziale - incassiAttesi.reduce((a, x) => a + x.importo, 0)) * 100) / 100;
-  if (daChiedere <= 0 && debitoPartenza) nRate = 1; // nessuna spesa: basta una rata per il rosso
-  if (totDaRaccogliere <= 0 && !debitoPartenza) {
-    return { avvisi, idTenute, coperto:true, motivoCoperto:'nessuna_spesa', annoPassato:false, saldoPartenza, totDaRaccogliere:0, rate:[], nAttivi, margineGiorni:MARGINE_GIORNI, forzataOggi, dataRata1 };
+  // (decisione del 2026-12-27: con 1.000 € in cassa e 1.200 € di spese si chiedono 200 €), più il fondo da tenere.
+  const daChiedere = Math.round(Math.max(0, totConFondo - cassaIniziale - incassiAttesi.reduce((a, x) => a + x.importo, 0)) * 100) / 100;
+  const perFondo = Math.min(mancaFondo, daChiedere);
+  if (daChiedere - perFondo < 0.01 && (debitoPartenza || totDaRaccogliere <= 0)) nRate = 1; // nessuna spesa: basta una rata per il rosso o per il fondo
+  if (totDaRaccogliere <= 0 && !debitoPartenza && perFondo < 0.01) {
+    return { avvisi, idTenute, fondo, coperto:true, motivoCoperto:'nessuna_spesa', annoPassato:false, saldoPartenza, totDaRaccogliere:0, rate:[], nAttivi, margineGiorni:MARGINE_GIORNI, forzataOggi, dataRata1 };
   }
 
   // ── 4. Simulatore di cassa: dato un elenco di rate {data, importo}, calcola saldo minimo e prima data di rottura ──
@@ -576,15 +587,18 @@ function calcolaPianoRate(anno, nRate = 3) {
     const eventi = [
       ...rateArr.map(r => ({ data:r.data, delta: r.importo, entrata:true })),
       ...incassiAttesi.map(x => ({ data:x.data, delta: x.importo, entrata:true })),
-      ...uscite.map(u => ({ data:u.data, delta: -u.importo, entrata:false })),
+      ...uscite.map(u => ({ data:u.data, delta: -u.importo, entrata:false, fondo:u.fondo })),
     ].sort((a,b) => a.data - b.data || (a.entrata ? -1 : 1)); // a parità di data, le entrate prima delle uscite
-    let bal = cassaIniziale, minBal = bal, dataRottura = null;
+    // bal: soldi liberi, tolto il fondo da tenere; minCassa: soldi in cassa davvero, fondo compreso.
+    let bal = cassaIniziale, minBal = bal, dataRottura = null, cassa = bal, minCassa = bal;
     for (const ev of eventi) {
       bal += ev.delta;
       if (bal < minBal) minBal = bal;
+      if (!ev.fondo) cassa += ev.delta;
+      if (cassa < minCassa) minCassa = cassa;
       if (bal < 0 && !dataRottura) dataRottura = ev.data;
     }
-    return { minBal, dataRottura, saldoFinale: bal };
+    return { minBal, minCassa, dataRottura, saldoFinale: bal };
   }
 
   // ── 5. Il saldo attuale copre già da solo tutte le spese previsionali dell'anno, senza mai
@@ -593,9 +607,9 @@ function calcolaPianoRate(anno, nRate = 3) {
   const testSenzaRate = simula([]);
   if (!debitoPartenza && (testSenzaRate.minBal >= -0.005 || daChiedere < 0.01)) {
     return {
-      avvisi, idTenute, coperto:true, motivoCoperto:'saldo_sufficiente', annoPassato:false,
+      avvisi, idTenute, fondo, sottoFondo: testSenzaRate.minBal < -0.005, coperto:true, motivoCoperto:'saldo_sufficiente', annoPassato:false,
       saldoPartenza, totDaRaccogliere, rate:[], nAttivi, margineGiorni:MARGINE_GIORNI,
-      forzataOggi, dataRata1, saldoMinimoPrevisto: Math.round(testSenzaRate.minBal*100)/100,
+      forzataOggi, dataRata1, saldoMinimoPrevisto: Math.round(testSenzaRate.minCassa*100)/100,
     };
   }
 
@@ -624,7 +638,8 @@ function calcolaPianoRate(anno, nRate = 3) {
   // ── 6. Quota di ciascun condomino sul totale da raccogliere (rispetta gli split % definiti sulle spese, stessa logica usata altrove nell'app) ──
   const quotaCondomino = {};
   const quoteSu = (spese, c) => spese.reduce((a, s) => a + quotaSuSpesa(s, c.id, importoNum(s.preventivo), nAttivi), 0);
-  tuttiEdificio.forEach(c => quotaCondomino[c.id] = quoteSu(speseAperte, c));
+  const quoteFondo = quoteFondoCassa(fondo, ymdLocale(inizio), tuttiEdificio.filter(c => !uscito(c)));
+  tuttiEdificio.forEach(c => quotaCondomino[c.id] = quoteSu(speseAperte, c) + (quoteFondo.get(c.id) || 0));
 
   // Lavori straordinari con delibera (dal 2027): la quota resta a chi c'era alla data della delibera,
   // su TUTTE le rate, anche quelle con scadenza dopo la sua uscita (non si divide per periodo).
@@ -640,7 +655,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   // Di chi è uscito conta quel che ha già versato in più (es. la rata di un lavoro deliberato), non i vecchi arretrati:
   // quelli restano suoi e non si caricano sul piano (D1).
   const manca = {};
-  let totManca = Math.max(0, totDaRaccogliere - tuttiEdificio.reduce((a, c) => a + quotaCondomino[c.id], 0));
+  let totManca = Math.max(0, totConFondo - tuttiEdificio.reduce((a, c) => a + quotaCondomino[c.id], 0));
   tuttiEdificio.forEach(c => {
     const saldo = debitoPartenza ? 0 : saldoPerPiano(c.id, anno, nAttivi);
     const giaDato = uscito(c) ? Math.max(0, saldo) + (attese.get(c.id) || 0) : debitoPartenza ? 0 : saldo + (attese.get(c.id) || 0);
@@ -648,7 +663,7 @@ function calcolaPianoRate(anno, nRate = 3) {
     totManca += manca[c.id];
   });
   tuttiEdificio.forEach(c => {
-    const nuova = totManca > 0 ? manca[c.id] * daChiedere / totManca : totDaRaccogliere > 0 ? quotaCondomino[c.id] * daChiedere / totDaRaccogliere : 0;
+    const nuova = totManca > 0 ? manca[c.id] * daChiedere / totManca : totConFondo > 0 ? quotaCondomino[c.id] * daChiedere / totConFondo : 0;
     quotaDelibera[c.id] = quotaCondomino[c.id] > 0 ? quotaDelibera[c.id] * nuova / quotaCondomino[c.id] : 0;
     quotaCondomino[c.id] = nuova;
   });
@@ -665,8 +680,9 @@ function calcolaPianoRate(anno, nRate = 3) {
 
   // ── 7. Posizionamento greedy delle rate: la 1a è fissa, le successive si piazzano
   //       MARGINE_GIORNI prima del primo rischio di rottura previsto ──
-  // I centesimi che avanzano dalla divisione vanno sulla prima, così il totale torna esatto.
-  const importoBase = Math.floor(Math.round(daChiedere * 100) / nRate) / 100;
+  // I centesimi che avanzano dalla divisione vanno sulla prima, così il totale torna esatto. Quel che manca al
+  // fondo cassa sta tutto sulla prima: è lì che la cassa deve tornare al minimo.
+  const importoBase = Math.floor(Math.round((daChiedere - perFondo) * 100) / nRate) / 100;
   const rate = [{ n:numeri[0], data:new Date(dataRata1), importo:Math.round((daChiedere - importoBase * (nRate - 1)) * 100) / 100 }];
 
   for (let i = 2; i <= nRate; i++) {
@@ -826,7 +842,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   const eventiFinali = [
     ...rate.map(r => ({ data:r.data, delta:r.importo })),
     ...tenute.map(e => ({ data:new Date(String(e.data).slice(0, 10) + 'T00:00:00') > inizio ? new Date(String(e.data).slice(0, 10) + 'T00:00:00') : inizio, delta:importoNum(e.importo) })),
-    ...uscite.map(u => ({ data:u.data, delta:-u.importo })),
+    ...usciteSpese.map(u => ({ data:u.data, delta:-u.importo })),
   ].sort((a,b)=>a.data-b.data);
   const serieMensile = meseNomiFull.map((mese, m) => {
     const fine = new Date(anno, m+1, 0); // ultimo giorno del mese
@@ -835,7 +851,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   });
 
   return {
-    avvisi, idTenute, daChiedere, cassaIniziale,
+    avvisi, idTenute, daChiedere, cassaIniziale, fondo, perFondo, totConFondo,
     coperto: false,
     annoPassato: false,
     saldoPartenza,
@@ -846,7 +862,7 @@ function calcolaPianoRate(anno, nRate = 3) {
     margineGiorni: MARGINE_GIORNI,
     forzataOggi,
     dataRata1,
-    saldoMinimoPrevisto: Math.round(esito.minBal*100)/100,
+    saldoMinimoPrevisto: Math.round(esito.minCassa*100)/100,
     ancoraInRottura: esito.minBal < -0.005,
     serieMensile,
     totNonAttribuito,
@@ -860,6 +876,7 @@ function calcolaPianoRate(anno, nRate = 3) {
 function avvisiPianoHtml(a, anno) {
   if (!a) return '';
   const righe = [];
+  if (_fondoErrore[state.edificioAttivo]) righe.push('<strong>Non sono riuscito a leggere il fondo cassa minimo.</strong> Le rate qui sotto non ne tengono conto: ricarica la pagina prima di crearle.');
   const uno = (n, s, p) => n + ' ' + (n === 1 ? s : p);
   if (a.speseAnniChiusi.n) righe.push('<strong>' + uno(a.speseAnniChiusi.n, 'spesa', 'spese') + ' di anni già chiusi ancora senza consuntivo: ' + fmt(a.speseAnniChiusi.importo) + '.</strong> '
     + 'Il piano non ' + (a.speseAnniChiusi.n === 1 ? 'la' : 'le') + ' conta: se ' + (a.speseAnniChiusi.n === 1 ? 'è ancora da pagare, servono altri soldi oltre alle rate; se è già pagata,' : 'sono ancora da pagare, servono altri soldi oltre alle rate; se sono già pagate,') + ' scrivi il consuntivo.');
@@ -890,7 +907,7 @@ function renderPianoRateBox(annoSel, canEdit) {
 
   if (piano.coperto) {
     const msg = piano.motivoCoperto === 'saldo_sufficiente'
-      ? '✅ <strong>Anno ' + annoSel + ' coperto</strong> — ' + (annoSel > new Date().getFullYear() ? 'il saldo stimato a inizio anno' : 'il saldo di cassa attuale') + ' (' + fmt(piano.saldoPartenza) + ') copre già da solo le spese previsionali dell\'anno (' + fmt(piano.totDaRaccogliere) + '), ' + (piano.saldoMinimoPrevisto >= -0.005 ? 'restando sempre sopra zero' : 'contando le rate già chieste, ma per qualche giorno può andare sotto zero') + ' (minimo previsto ' + fmt(piano.saldoMinimoPrevisto) + '). Nessuna nuova rata necessaria per ora.'
+      ? '✅ <strong>Anno ' + annoSel + ' coperto</strong> — ' + (annoSel > new Date().getFullYear() ? 'il saldo stimato a inizio anno' : 'il saldo di cassa attuale') + ' (' + fmt(piano.saldoPartenza) + ') copre già da solo le spese previsionali dell\'anno (' + fmt(piano.totDaRaccogliere) + '), ' + (!piano.sottoFondo ? (piano.fondo ? 'lasciando sempre in cassa il fondo minimo di ' + fmt(piano.fondo) : 'restando sempre sopra zero') : 'contando le rate già chieste, ma per qualche giorno può andare sotto zero') + ' (minimo previsto ' + fmt(piano.saldoMinimoPrevisto) + '). Nessuna nuova rata necessaria per ora.'
       : '✅ <strong>Anno ' + annoSel + ' coperto</strong> — nessuna spesa previsionale ancora da finanziare con nuove rate.';
     const inConferma0 = state.pianoRateConferma === annoSel;
     const pulizia = proposteEsistenti0.length
@@ -937,6 +954,9 @@ function renderPianoRateBox(annoSel, canEdit) {
   const noteDebito = piano.debitoPartenza
     ? '<div class="alert alert-warning" style="margin-bottom:.5rem;font-size:12px">⚠️ <strong>La cassa parte in rosso di ' + fmt(piano.debitoPartenza) + '.</strong> L\'importo è aggiunto una volta sola, alla prima rata, a chi ha versato meno delle sue quote e in proporzione al suo arretrato. Chi è in regola non lo paga.</div>'
     : '';
+  const noteFondo = piano.perFondo > 0
+    ? '<div class="alert alert-info" style="margin-bottom:.5rem;font-size:12px">🛟 <strong>Mancano ' + fmt(piano.perFondo) + ' al fondo cassa minimo di ' + fmt(piano.fondo) + '.</strong> Sono compresi nella prima rata, divisi tra tutti come una spesa ordinaria.</div>'
+    : '';
   const noteOggi = piano.forzataOggi && ymdLocale(piano.dataRata1) === ymdLocale(new Date())
     ? '<div style="font-size:11px;color:var(--text2);margin-top:5px">ℹ️ Il 1° gennaio ' + annoSel + ' è già passato: la prima rata è fissata su oggi (' + ymdLocale(piano.dataRata1) + ') invece che al 1° gennaio.</div>'
     : '';
@@ -951,7 +971,7 @@ function renderPianoRateBox(annoSel, canEdit) {
     ? '<div class="alert alert-info" style="margin-top:.75rem;font-size:12px">ℹ️ Ci sono ' + piano.rateUscitiEsistenti.n + ' rate previste (' + fmt(piano.rateUscitiEsistenti.importo) + ') già a carico di condomini usciti: quelle scadute quando c\'erano restano a loro, quelle successive il ricalcolo le azzera. Controllale nell\'elenco dei versamenti.</div>'
     : '';
   const avviso = avvisoNonAttribuito + avvisoRateUscito + (piano.ancoraInRottura
-    ? '<div class="alert alert-warning" style="margin-top:.75rem;font-size:12px">⚠️ Anche con queste rate il modello prevede un saldo minimo di ' + fmt(piano.saldoMinimoPrevisto) + ' durante l\'anno: valuta di anticipare/rateizzare diversamente una spesa importante o di aumentare la prima rata.</div>'
+    ? '<div class="alert alert-warning" style="margin-top:.75rem;font-size:12px">⚠️ Anche con queste rate il modello prevede un saldo minimo di ' + fmt(piano.saldoMinimoPrevisto) + ' durante l\'anno' + (piano.fondo ? ', sotto il fondo cassa di ' + fmt(piano.fondo) : '') + ': valuta di anticipare/rateizzare diversamente una spesa importante o di aumentare la prima rata.</div>'
     : '');
 
   // Pannello di conferma: sostituisce il vecchio window.confirm(). Resta visibile finché non si
@@ -983,21 +1003,22 @@ function renderPianoRateBox(annoSel, canEdit) {
     '<div style="display:flex;gap:1.25rem;flex-wrap:wrap;margin-bottom:.75rem;font-size:13px;background:var(--surface2);padding:.625rem .875rem;border-radius:var(--radius-sm)">' +
     '<div>Saldo di partenza' + (annoSel > new Date().getFullYear() ? ' (stimato a inizio ' + annoSel + ')' : '') + ': <strong style="color:' + (piano.saldoPartenza>=0?'var(--green)':'var(--red)') + '">' + fmt(piano.saldoPartenza) + '</strong></div>' +
     '<div>Da raccogliere: <strong style="color:var(--purple)">' + fmt(piano.daChiedere + piano.debitoPartenza) + '</strong>' +
-      (piano.debitoPartenza || piano.totDaRaccogliere - piano.daChiedere > 0.005
-        ? ' (spese ' + fmt(piano.totDaRaccogliere) + (piano.totDaRaccogliere - piano.daChiedere > 0.005 ? ' − già in cassa' + (piano.avvisi.tenute.n ? ' o già chiesti' : '') + ' ' + fmt(piano.totDaRaccogliere - piano.daChiedere) : '')
+      (piano.debitoPartenza || piano.fondo || piano.totConFondo - piano.daChiedere > 0.005
+        ? ' (spese ' + fmt(piano.totDaRaccogliere) + (piano.fondo ? ' + fondo cassa da tenere ' + fmt(piano.fondo) : '') + (piano.totConFondo - piano.daChiedere > 0.005 ? ' − già in cassa' + (piano.avvisi.tenute.n ? ' o già chiesti' : '') + ' ' + fmt(piano.totConFondo - piano.daChiedere) : '')
           + (piano.debitoPartenza ? ' + rosso di cassa ' + fmt(piano.debitoPartenza) : '') + ')' : '') + '</div>' +
     '<div>Margine di sicurezza: <strong>' + piano.margineGiorni + ' giorni</strong></div>' +
     '<div>Condomini: <strong>' + piano.nAttivi + '</strong></div>' +
-    '<div>Saldo minimo previsto: <strong style="color:' + (piano.saldoMinimoPrevisto>=0?'var(--green)':'var(--red)') + '">' + fmt(piano.saldoMinimoPrevisto) + '</strong></div>' +
+    '<div>Saldo minimo previsto: <strong style="color:' + (!piano.ancoraInRottura && piano.saldoMinimoPrevisto>=0?'var(--green)':'var(--red)') + '">' + fmt(piano.saldoMinimoPrevisto) + '</strong></div>' +
     '</div>' +
     noteDebito +
+    noteFondo +
     avvisiPiano +
     noteOggi +
     noteSenzaRata +
     '<div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-top:.5rem">' + rateHtml + '</div>' +
     renderMiniCashflowRateChart(piano, annoSel) +
     avviso +
-    '<div style="font-size:11px;color:var(--text2);margin-top:.75rem">💡 Le date sono calcolate per non far mai scendere la cassa sotto zero, con almeno ' + piano.margineGiorni + ' giorni di margine prima di ogni criticità prevista. Ricalcolando, le proposte non ancora validate per questo anno vengono aggiornate (non cancellate e ricreate); i versamenti già validati come reali non vengono mai toccati.</div>' +
+    '<div style="font-size:11px;color:var(--text2);margin-top:.75rem">💡 Le date sono calcolate per non far mai scendere la cassa sotto ' + (piano.fondo ? 'il fondo minimo di ' + fmt(piano.fondo) : 'zero') + ', con almeno ' + piano.margineGiorni + ' giorni di margine prima di ogni criticità prevista. Ricalcolando, le proposte non ancora validate per questo anno vengono aggiornate (non cancellate e ricreate); i versamenti già validati come reali non vengono mai toccati.</div>' +
     pannelloConferma +
     '</div></div>';
 }
