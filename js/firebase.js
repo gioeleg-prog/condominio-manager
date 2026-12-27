@@ -6,7 +6,7 @@ import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updat
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
 import { getFunctions, httpsCallable }
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js';
-import { getStorage, ref, uploadBytes, getBytes, deleteObject, updateMetadata }
+import { getStorage, ref, uploadBytes, getBytes, deleteObject, updateMetadata, listAll, getMetadata }
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js';
 
 // ═══════════════════════════════════════════
@@ -35,7 +35,7 @@ window._fb = {
   updatePassword, reauthenticateWithCredential, EmailAuthProvider, sendPasswordResetEmail, verifyBeforeUpdateEmail, sendEmailVerification,
   GoogleAuthProvider, signInWithPopup, linkWithPopup, linkWithCredential,
   functionsInstance, httpsCallable,
-  storage, ref, uploadBytes, getBytes, deleteObject, updateMetadata
+  storage, ref, uploadBytes, getBytes, deleteObject, updateMetadata, listAll, getMetadata
 
 };
 // PERF-001: riscaldamento di whoami. L'istanza della funzione si spegne quando non

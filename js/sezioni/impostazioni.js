@@ -104,16 +104,21 @@ window.avviaMigrazioneClick = async function() {
 // Backup e ripristino iterano APPDATA_CONFIG invece di un elenco a mano:
 // l'elenco fisso non includeva bacheca/verbali/lavori/delibere, quindi il
 // backup JSON le perdeva senza avvisare.
-window.esportaDati = function() {
+window.esportaDati = async function() {
+  let impostazioni;
+  // Millesimi, affitti, testi, fondo cassa e bozze del preventivo: se non si leggono, niente file a metà.
+  try { impostazioni = await leggiImpostazioniBackup(); }
+  catch (e) { avvisa('Backup non scaricato: le impostazioni dei condomini non si leggono (' + (e.message || e) + '). Riprova.'); return; }
   const data = {};
   Object.entries(APPDATA_CONFIG).forEach(([key, cfg]) => {
     data[key] = cfg.stateProp ? state[cfg.stateProp] : load(key, null);
   });
   const backup = {
-    version: 3,
+    version: 4,
     timestamp: new Date().toISOString(),
     edificioAttivo: state.edificioAttivo,
     data,
+    impostazioni,
   };
   const json = JSON.stringify(backup, null, 2);
   const blob = new Blob([json], {type:'application/json'});
@@ -144,8 +149,11 @@ window.importaDati = function(file) {
         if (cfg.stateProp) state[cfg.stateProp] = d[key];
         return save(key, d[key], { aBlocchi: true });
       }));
+      // Dopo i dati: solo per i condomini che ci sono. Un backup vecchio non le ha e restano quelle di ora.
+      const impostazioniKo = await ripristinaImpostazioni(backup.impostazioni);
       setState({page:'dashboard'});
-      if (esiti.every(ok => ok !== false)) avvisa('✅ Dati ripristinati con successo!');
+      if (impostazioniKo && esiti.every(ok => ok !== false)) avvisa('⚠️ Dati ripristinati, ma ' + (impostazioniKo === 1 ? 'un\'impostazione non è stata salvata' : impostazioniKo + ' impostazioni non sono state salvate') + '. Ripeti l’importazione del backup.');
+      else if (esiti.every(ok => ok !== false)) avvisa('✅ Dati ripristinati con successo!');
       else avvisa('⚠️ Ripristino INCOMPLETO: una o più sezioni non sono state salvate e altre possono essere state scritte in parte. Ricarica la pagina e ripeti l’importazione del backup.');
     } catch(err) {
       avvisa('Errore durante il ripristino: ' + err.message);
@@ -563,7 +571,7 @@ function renderImpostazioni() {
         </div>
       </div>
       <div style="font-size:12px;color:var(--amber);margin-top:.75rem;padding:.5rem .75rem;background:var(--amber-light);border-radius:var(--radius-sm)">
-        ⚠️ Fai un backup prima di ogni aggiornamento del file o operazione di reset. Il backup include spese, versamenti, condomini, fornitori ed edifici.
+        ⚠️ Fai un backup prima di ogni aggiornamento del file o operazione di reset. Il backup include tutti i dati e le impostazioni dei condomini (millesimi, affitti, fondo cassa, testi, bozze del preventivo); non include i file allegati, che sono nella copia notturna su Google Drive.
       </div>
     </div>
     ` : ''}
@@ -919,8 +927,10 @@ Sposta o elimina prima tutti i dati associati.`);
       '⚠️ Svuotare i dati di "' + edNome + '"?\n\n' +
       'Verranno CANCELLATI per questo condominio:\n' +
       '• spese, versamenti e fornitori\n' +
-      '• bacheca, verbali, lavori, delibere, scadenze e documenti\n\n' +
-      'Restano invariati: gli altri condomini, i condomini registrati e i loro account, le categorie.\n\n' +
+      '• bacheca, verbali, lavori, delibere, scadenze e documenti\n' +
+      '• bozze del preventivo\n\n' +
+      'Restano invariati: gli altri condomini, i condomini registrati e i loro account, le categorie, le altre impostazioni.\n\n' +
+      'I file allegati restano nell\'archivio: dopo li trovi in "🧹 File senza scheda", dove scegli quali eliminare.\n\n' +
       'Operazione NON reversibile (scarica prima il backup).\n\nProcedi?'
     )) return;
 
@@ -931,23 +941,12 @@ Sposta o elimina prima tutti i dati associati.`);
       return;
     }
 
-    const patch = {};
-    const sezioni = [['cm_spese','spese'], ['cm_entrate','entrate'], ['cm_fornitori','fornitori'], ['cm_bacheca','bacheca'],
-     ['cm_verbali','verbali'], ['cm_lavori','lavori'], ['cm_delibere','delibere'], ['cm_scadenze','scadenze'], ['cm_documenti','documenti']];
-    const esiti = sezioni.map(([key, prop]) => {
-      patch[prop] = state[prop].filter(r => r.edificioId !== edId);
-      return save(key, patch[prop]);
-    });
-    setState(patch);
-    // Il successo si annuncia solo se ogni sezione è stata confermata dal server
-    // (audit 2026-10-24, ADV-TECH-002); una sezione rifiutata torna com'era.
-    const riusciti = await Promise.all(esiti);
-    const nonRiusciti = sezioni.filter((_, i) => riusciti[i] === false).map(([, prop]) => prop);
-    if (nonRiusciti.length) {
-      avvisa('⚠️ Svuotamento di "' + edNome + '" NON completo: ' + nonRiusciti.join(', ') + ' non sono state svuotate (restano com\'erano). Ripeti l\'operazione.');
-    } else {
-      avvisa('✅ Dati di "' + edNome + '" svuotati.');
-    }
+    let restano;
+    try { restano = await svuotaCondominio(edId); }
+    catch (e) { avvisa('⚠️ Svuotamento di "' + edNome + '" interrotto: ' + (e.message || e)); return; }
+    setState({});
+    if (restano.length) avvisa('⚠️ Svuotamento di "' + edNome + '" NON completo: resta ancora qualcosa in ' + restano.join(', ') + '. Ripeti l\'operazione.');
+    else avvisa('✅ Dati di "' + edNome + '" svuotati. I file allegati sono ancora nell\'archivio: li trovi in Stato del servizio › "🧹 File senza scheda".');
   };
 }
 

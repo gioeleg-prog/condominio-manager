@@ -1650,6 +1650,34 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
     const e = await copia();
     assert.deepStrictEqual([e.copiati, e.errori, altrove], [0, 1, false]);
   });
+  it('187: copie doppie dello stesso file: ne resta una sola, la più vecchia; una versione diversa non si tocca', async () => {
+    await metti('1_a.pdf', 'uno'); await copia();
+    const [prima] = [...drive.values()];
+    drive.set('dop1', { ...prima, id: 'dop1', createdTime: '2099-01-01T00:00:00Z', appProperties: {} });
+    drive.set('dop2', { ...prima, id: 'dop2', createdTime: '2099-01-02T00:00:00Z', appProperties: { sparitoIl: '2020-01-01' } });
+    drive.set('altra', { ...prima, id: 'altra', md5Checksum: 'diversa', createdTime: '2020-01-01T00:00:00Z', appProperties: {} });
+    const r = await copia();
+    assert.deepStrictEqual([r.ok, r.doppieTolte, r.tolti, r.segnati, r.copiati], [true, 2, 0, 1, 0]);
+    assert.deepStrictEqual([...drive.keys()].sort(), ['altra', prima.id].sort());
+    // Senza impronta non si sa se sono uguali: non si cancella.
+    const a = { name: 'x', md5: '', size: 3 }, d = (id) => ({ id, name: 'x', size: '3', createdTime: id });
+    assert.deepStrictEqual(df.pianoCopia([a], [d('1'), d('2')], '2026-12-27').doppie, []);
+  });
+  it('186: dopo un ripristino dei dati dice quali file mancano e rimette solo quelli citati da una scheda viva', async () => {
+    const { citatiMancanti, fileCitati } = fnReq('./file-citati');
+    await metti('1_citato.pdf', 'uno'); await metti('2_nonpiu.pdf', 'due'); await metti('3_eliminata.pdf', 'tre'); await copia();
+    const viva = admin.doc('buildings/1/expenses/990001'), tolta = admin.doc('buildings/1/expenses/990002');
+    await viva.set({ id: 990001, _deleted: false, allegati: [{ storagePath: P + '1_citato.pdf' }] });
+    await tolta.set({ id: 990002, _deleted: true, allegati: [{ storagePath: P + '3_eliminata.pdf' }] });
+    try {
+      await bucket().deleteFiles({ prefix: 'buildings/', force: true });
+      assert.ok((await citatiMancanti(admin, bucket())).includes(P + '1_citato.pdf'));
+      const soloPercorsi = await fileCitati(admin);
+      const r = await df.ripristinaFile(cred, bucket(), { conferma: true, soloPercorsi });
+      assert.deepStrictEqual(r.percorsi, [P + '1_citato.pdf']);
+      assert.ok(!(await citatiMancanti(admin, bucket())).includes(P + '1_citato.pdf'));
+    } finally { await viva.delete(); await tolta.delete(); }
+  });
   it('file sostituito: non rimette una versione a caso, le elenca e ripristina quella scelta; una presente si può solo scaricare', async () => {
     await metti('1_a.pdf', 'prima versione'); await copia();
     await metti('1_a.pdf', 'seconda versione'); await copia();

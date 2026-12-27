@@ -70,18 +70,23 @@ const uguale = (a, d) => a.name === d.name && (a.md5 && d.md5Checksum ? a.md5 ==
 function pianoCopia(archivio, drive, oggi) {
   const perNome = new Map();
   drive.forEach((d) => perNome.set(d.name, [...(perNome.get(d.name) || []), d]));
-  const vivi = new Set(), daCaricare = [];
+  const vivi = new Set(), daCaricare = [], doppie = [];
   archivio.forEach((a) => {
     const copie = (perNome.get(a.name) || []).filter((d) => uguale(a, d));
     if (copie.length) copie.forEach((d) => vivi.add(d.id)); else daCaricare.push(a);
+    // Copie in più dello stesso file con la stessa impronta: resta la più vecchia. Senza impronta non si tocca nulla.
+    const certe = copie.filter((d) => a.md5 && d.md5Checksum === a.md5).sort((x, y) => String(x.createdTime).localeCompare(String(y.createdTime)));
+    doppie.push(...certe.slice(1));
   });
   const spariti = drive.filter((d) => !vivi.has(d.id));
   const da = (d) => d.appProperties?.sparitoIl;
+  const inPiu = new Set(doppie.map((d) => d.id));
   return {
     daCaricare,
+    doppie,
     daSegnare: spariti.filter((d) => !da(d)),
     daTogliere: spariti.filter((d) => da(d) && giorniTra(da(d), oggi) >= GIORNI_SPARITI),
-    ricomparsi: drive.filter((d) => vivi.has(d.id) && da(d)),
+    ricomparsi: drive.filter((d) => vivi.has(d.id) && da(d) && !inPiu.has(d.id)),
     inAttesa: spariti.filter((d) => da(d) && giorniTra(da(d), oggi) < GIORNI_SPARITI).length,
   };
 }
@@ -139,7 +144,7 @@ async function copiaFileSuDrive(credJson, bucket, { now = new Date(), limiteMs =
       return { ok: false, configurata: true, error: `L'archivio dei file risulta vuoto, ma sul Drive ci sono ${drive.length} copie: non ho segnato né cancellato nulla` };
     }
     const p = pianoCopia(archivio, drive, oggi);
-    const esito = { copiati: 0, rimasti: 0, errori: 0, segnati: 0, tolti: 0 };
+    const esito = { copiati: 0, rimasti: 0, errori: 0, segnati: 0, tolti: 0, doppieTolte: 0 };
     let primoErrore = '';
     const sbaglio = (cosa, e) => {
       esito.errori++;
@@ -160,13 +165,13 @@ async function copiaFileSuDrive(credJson, bucket, { now = new Date(), limiteMs =
     // Prima i ricomparsi: se poi manca il tempo, un file tornato nell'app non resta tra quelli da togliere.
     for (const d of p.ricomparsi) { if (signal.aborted) break; try { await segna(d, null); } catch (e) { if (!signal.aborted) sbaglio('Aggiornamento di un file', e); } }
     for (const d of p.daSegnare) { if (signal.aborted) break; try { await segna(d, oggi); esito.segnati++; } catch (e) { if (!signal.aborted) sbaglio('Aggiornamento di un file', e); } }
-    for (const d of p.daTogliere) {
+    for (const d of [...p.daTogliere, ...p.doppie]) {
       if (signal.aborted) break;
       try {
         const r = await fetch(`${API}/files/${d.id}`, { method: 'DELETE', headers: auth, signal });
         if (!r.ok && r.status !== 404) throw new Error(`HTTP ${r.status}`);
-        esito.tolti++;
-      } catch (e) { if (!signal.aborted) sbaglio('Cancellazione di una copia scaduta', e); }
+        if (p.doppie.includes(d)) esito.doppieTolte++; else esito.tolti++;
+      } catch (e) { if (!signal.aborted) sbaglio('Cancellazione di una copia', e); }
     }
     // Spazio del Drive: solo informativo, se non si legge la copia resta valida.
     let liberoMB = null;
@@ -197,20 +202,24 @@ async function copiaFileNotturna(db, copia) {
 
 // ─── Ripristino (scripts/restore-file-drive.js) ────────────────────
 // Rimette nell'archivio i file che mancano: uno presente non viene MAI sovrascritto.
-// Senza conferma elenca soltanto. filtro: testo contenuto nel percorso.
+// Senza conferma elenca soltanto. filtro: testo contenuto nel percorso; soloPercorsi: Set dei percorsi ammessi
+// (i file citati dalle schede, functions/file-citati.js).
 // Dello stesso percorso il Drive può avere più copie (il file è stato sostituito): non si indovina quale serve
 // (audit 2026-12-27). Con più copie il file resta "daScegliere" finché non si passa la versione, cioè il codice
 // della copia; con scarica: true la versione scelta si restituisce (dati) senza toccare l'archivio.
-async function ripristinaFile(credJson, bucket, { conferma = false, filtro = '', versione = '', scarica = false, limiteMs = 3600000 } = {}) {
+async function ripristinaFile(credJson, bucket, { conferma = false, filtro = '', soloPercorsi = null, versione = '', scarica = false, limiteMs = 3600000 } = {}) {
   const cred = credenziali(credJson);
   if (!cred) throw new Error('Credenziali del Drive mancanti o non valide.');
   const signal = AbortSignal.timeout(limiteMs), token = await accesso(cred, signal);
   const drive = await elencoDrive(token, await cartella(token, signal, CARTELLA_FILE), signal);
   const presenti = new Set((await elencoArchivio(bucket)).map((a) => a.name));
   const perNome = new Map();
-  drive.filter((d) => d.name.startsWith(PREFISSO_FILE) && d.name.includes(filtro))
+  drive.filter((d) => d.name.startsWith(PREFISSO_FILE) && d.name.includes(filtro) && (!soloPercorsi || soloPercorsi.has(d.name)))
     .sort((a, b) => String(b.createdTime).localeCompare(String(a.createdTime))) // dalla più recente
-    .forEach((d) => perNome.set(d.name, [...(perNome.get(d.name) || []), d]));
+    .forEach((d) => { // due copie con lo stesso contenuto sono la stessa versione
+      const l = perNome.get(d.name) || [];
+      if (!d.md5Checksum || !l.some((x) => x.md5Checksum === d.md5Checksum)) perNome.set(d.name, [...l, d]);
+    });
   const scelta = versione ? drive.find((d) => d.id === versione && d.name.startsWith(PREFISSO_FILE)) : null;
   if (versione && !scelta) throw new Error('Versione non trovata fra le copie sul Drive: ' + versione);
   const prendi = async (d) => {

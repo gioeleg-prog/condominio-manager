@@ -116,7 +116,8 @@ async function carica(cred, body, giorno, signal) {
   let rimossi = 0, nonRimossi = 0;
   const daTogliere = new Set(tieniDaCancellare(presenti.map((f) => f.name).concat(stesso ? [] : [nome]), giorno));
   for (const f of presenti) {
-    if (!daTogliere.has(f.name)) continue;
+    const doppione = f.name === nome && f.id !== stesso.id; // due backup dello stesso giorno: resta quello appena scritto
+    if (!daTogliere.has(f.name) && !doppione) continue;
     try {
       const r = await fetch(`${API}/files/${f.id}`, { method: 'DELETE', headers: auth, signal });
       if (r.ok || r.status === 404) { rimossi++; continue; }
