@@ -64,7 +64,7 @@ function renderCondomini() {
             <button class="btn btn-secondary btn-sm" data-edit-cond="${c.id}" title="Modifica anagrafica">✏️ Modifica</button>
             <button class="btn btn-secondary btn-sm" data-bilancio-cond="${c.id}" style="color:var(--accent)" title="Vedi bilancio individuale">📊 Bilancio</button>
             <button class="btn btn-secondary btn-sm" data-estratto-cond="${c.id}" title="Estratto conto in PDF">📄 Estratto conto</button>
-            <button class="btn btn-secondary btn-sm" data-subentro-cond="${c.id}" title="Vendita o cambio di inquilino: archivia chi esce e inserisce chi entra">🔁 Subentro</button>
+            <button class="btn btn-secondary btn-sm" data-subentro-cond="${c.id}" title="Vendita o cambio di inquilino: archivia chi esce e inserisce chi entra">🔁 Subentro</button>${entraPerSubentro(c) ? `<button class="btn btn-secondary btn-sm" data-annulla-subentro="${c.id}" title="La vendita non si fa più: torna tutto com'era">↩ Annulla subentro</button>` : ''}
             <button class="btn btn-secondary btn-sm" data-disable-cond="${c.id}" style="color:var(--amber)" title="Archivia — il condomino non potrà più accedere ma i dati restano">⏸ Archivia</button>
             ${isSuperAdmin(state.user)?`<button class="btn btn-secondary btn-sm" data-reset-pw-cond="${c.id}" title="Reset password — imposta una nuova password temporanea">🔑 Reset PW</button>`:''}
             <button class="btn btn-danger btn-sm" data-del-cond="${c.id}" title="Elimina definitivamente — solo se non ha quote né versamenti (altrimenti usa Archivia)">🗑 Elimina</button>`:''}
@@ -389,7 +389,7 @@ function subentroInCorso(c) {
 }
 function motivoNoSubentro(c) {
   if (!subentroInCorso(c)) return '';
-  return `"${c.nome}" ha già un subentro registrato (${String(c.disabledNote).replace(/^Subentro:\s*/, '')}) e resta attivo fino al ${dataPdf(c.dataUscita)}: un secondo subentro darebbe due nuovi condomini nello stesso appartamento. Se la data è sbagliata, correggila con ✏️ Modifica (campo «Uscito il») e aggiorna di conseguenza anche l'ingresso del nuovo condomino.`;
+  return `"${c.nome}" ha già un subentro registrato (${String(c.disabledNote).replace(/^Subentro:\s*/, '')}) e resta attivo fino al ${dataPdf(c.dataUscita)}: un secondo subentro darebbe due nuovi condomini nello stesso appartamento. Se la data è sbagliata, correggila con ✏️ Modifica (campo «Uscito il»): l'app aggiorna anche il nuovo condomino. Se la vendita non si fa più, usa «↩ Annulla subentro».`;
 }
 function motivoNoRiattiva(c) {
   if (!/^Subentro:/.test(String(c?.disabledNote || ''))) return '';
@@ -591,6 +591,9 @@ function bindAzioniCondomini() {
       setState({ modal: { type: 'subentro', data: { ...cond } } });
     };
   });
+  document.querySelectorAll('[data-annulla-subentro]').forEach(btn => {
+    btn.onclick = () => unClicAllaVolta(btn, () => annullaSubentro(parseInt(btn.dataset.annullaSubentro)));
+  });
   document.querySelectorAll('[data-disable-cond]').forEach(btn => {
     btn.onclick = () => {
       const id = parseInt(btn.dataset.disableCond);
@@ -735,6 +738,8 @@ async function salvaSchedaCondomino(m) {
     const telefono = (document.getElementById('m-tel')?.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
     const telPrima = m.data?.id ? String(state.condomini.find(c => c.id === m.data.id)?.telefono || '') : '';
     if (telefono && telefono !== telPrima && !numeroWa(telefono) && !await chiedi('Il numero "' + telefono + '" non sembra un cellulare: WhatsApp non si potrà aprire per questo condomino.\n\nSalvare lo stesso?', { titolo: 'Cellulare da controllare', conferma: 'Salva lo stesso' })) return;
+    const correzione = m.data?.id && edificioId === (inUscita?.edificioId || edificioId) ? correzioneSubentro(inUscita, { dataIngresso, dataUscita }) : null;
+    if (correzione && !await chiedi(correzione.testo, { titolo: 'Data del subentro', conferma: correzione.spese.length ? 'Correggi e sposta le quote' : 'Correggi le due schede', pericolo: false })) return;
     // I permessi veri sono sul server (setUserRole): se la persona ha già fatto
     // il primo accesso e il ruolo cambia, si cambia prima lì. Prima si salvava
     // solo la scheda: l'app le mostrava i pulsanti, ma ogni salvataggio falliva.
@@ -809,6 +814,13 @@ async function salvaSchedaCondomino(m) {
           && chiaveApt(c.appartamento) === chiaveApt(apt) && !uscitoPrima(c) ? { ...c, rappresentante: false } : c);
       }
     }
+    if (correzione) {
+      condomini = applicaDataSubentro(condomini, correzione);
+      const esito = save('cm_condomini', condomini);
+      setState({ condomini, modal: null });
+      if (await esito === false) return;
+      return spostaQuoteSubentro(correzione);
+    }
     save('cm_condomini', condomini);
     setState({condomini, modal:null});
 }
@@ -818,13 +830,121 @@ async function salvaSchedaCondomino(m) {
 // ===========================
 // In un solo passo: chi esce viene archiviato con la data di uscita, chi entra
 // viene creato nello stesso appartamento con la data di ingresso, e le quote
-// delle spese future non ancora consuntivate passano al nuovo condomino.
+// delle spese da quella data in poi passano al nuovo condomino.
 // Le spese senza ripartizione si dividono già per data (js/core/utils.js).
 
-// Spese dell'edificio dalla data del subentro, non consuntivate, in cui chi esce ha una quota.
-function speseDaPassare(condId, data, edificioId) {
-  return state.spese.filter(s => (s.edificioId || state.edificioAttivo) === edificioId && String(s.data || '') >= data
-    && !(parseFloat(s.consuntivo) > 0) && !deliberaDellaSpesa(s) && (s.split || []).some(x => x.id === condId && (x.perc || 0) > 0));
+// Spese di competenza dalla data del subentro in cui chi esce ha una quota, anche già pagate (decisione del
+// 2026-12-27: una vendita registrata in ritardo lasciava al venditore le spese pagate dopo il rogito). Un lavoro
+// deliberato conta alla data della delibera: se è precedente resta a chi esce.
+function speseDaPassare(condId, data, edificioId, fine = '9999-12-31') {
+  return state.spese.filter(s => {
+    if ((s.edificioId || state.edificioAttivo) !== edificioId || !(s.split || []).some(x => x.id === condId && (x.perc || 0) > 0)) return false;
+    const d = dataCompetenzaSpesa(s);
+    return d >= data && d < fine;
+  });
+}
+const spesaPagata = (s) => parseFloat(s.consuntivo) > 0;
+// La quota di `da` passa ad `a` nelle spese indicate (nuovo elenco di spese; le altre non si toccano).
+function conQuotaPassata(spese, ids, da, a) {
+  return spese.map(s => {
+    const quota = ids.has(s.id) ? (s.split || []).find(x => x.id === da)?.perc || 0 : 0;
+    if (!quota) return s;
+    const c = (n) => Math.round(n * 100) / 100;
+    const split = s.split.map(x => x.id === da ? { ...x, perc: 0 } : x.id === a ? { ...x, perc: c((x.perc || 0) + quota) } : x);
+    return { ...s, split: split.some(x => x.id === a) ? split : [...split, { id: a, perc: quota, locked: false }] };
+  });
+}
+// Elenco leggibile delle spese che cambiano persona, con la quota e il totale.
+function elencoQuote(spese, condId) {
+  const quota = (s) => quotaSuSpesa(s, condId, importoNum(s.consuntivo) || importoNum(s.preventivo), 1);
+  const righe = [...spese].sort((a, b) => String(a.data).localeCompare(String(b.data)));
+  return righe.slice(0, 12).map(s => '• ' + dataPdf(s.data) + ' ' + (s.titolo || 'Spesa') + (spesaPagata(s) ? '' : ' (prevista)') + ': ' + fmt(quota(s))).join('\n')
+    + (righe.length > 12 ? '\n• … e altre ' + (righe.length - 12) : '')
+    + '\nTotale: ' + fmt(righe.reduce((t, s) => t + quota(s), 0));
+}
+
+// Chi entra con un subentro la cui data non è ancora arrivata: la scheda di chi esce, o null.
+function entraPerSubentro(c) {
+  if (!c || c.disabled || !ingressoFuturo(c)) return null;
+  const chi = state.condomini.filter(x => x.id !== c.id && x.edificioId === c.edificioId && subentroInCorso(x) && x.dataUscita === c.dataIngresso
+    && chiaveApt(x.appartamento) === chiaveApt(c.appartamento));
+  return chi.length === 1 ? chi[0] : null;
+}
+// La vendita salta prima della data: chi doveva uscire resta, chi doveva entrare si toglie, le quote tornano indietro.
+async function annullaSubentro(id) {
+  if (!canUserAdmin(state.user)) return;
+  const nuovo = state.condomini.find(c => c.id === id), vecchio = entraPerSubentro(nuovo);
+  if (!vecchio) { avvisa('Questo subentro non si può più annullare: la data è arrivata o le schede sono cambiate.'); return; }
+  const suoi = state.entrate.filter(e => e.condominoId === id);
+  const aMano = suoi.filter(e => !e.pianoRataAuto || !e.previsionale);
+  if (aMano.length) { avvisa(`⛔ "${nuovo.nome}" ha già ${aMano.length === 1 ? 'un versamento registrato' : aMano.length + ' versamenti registrati'}: prima di annullare il subentro spostali su un'altra persona o eliminali in Entrate.`); return; }
+  const conQuota = state.spese.filter(s => (s.split || []).some(x => x.id === id && (x.perc || 0) > 0));
+  if (!await chiedi(`"${vecchio.nome}" resta nell'appartamento ${vecchio.appartamento || ''} e la scheda di "${nuovo.nome}" viene tolta.`
+    + (conQuota.length ? `\n\nTornano a ${vecchio.nome} le quote di ${conQuota.length === 1 ? 'una spesa' : conQuota.length + ' spese'}:\n` + elencoQuote(conQuota, id) : '')
+    + (suoi.length ? `\n\nLe rate previste di ${nuovo.nome} si cancellano: poi in Entrate premi "🔁 Aggiorna proposta".` : ''),
+    { titolo: 'Annullare il subentro?', conferma: 'Annulla il subentro', annulla: 'Lascia com\'è' })) return;
+  // Prima quote e rate, poi le schede: se qualcosa si ferma a metà nessuna quota resta a chi non c'è più.
+  if (conQuota.length) {
+    const spese = conQuotaPassata(state.spese, new Set(conQuota.map(s => s.id)), id, vecchio.id)
+      .map(s => (s.split || []).some(x => x.id === id) ? { ...s, split: s.split.filter(x => x.id !== id) } : s);
+    const esito = save('cm_spese', spese);
+    setState({ spese });
+    if (await esito === false) return;
+  }
+  if (suoi.length) {
+    const entrate = state.entrate.filter(e => e.condominoId !== id);
+    const esito = save('cm_entrate', entrate);
+    setState({ entrate });
+    if (await esito === false) return avvisa('⚠️ Le quote sono tornate a ' + vecchio.nome + ', ma il subentro è ancora registrato: riprova ad annullarlo.');
+  }
+  const condomini = state.condomini.filter(c => c.id !== id).map(c => c.id === vecchio.id ? { ...c, dataUscita: '', disabledNote: '' } : c);
+  const esito = save('cm_condomini', condomini);
+  setState({ condomini });
+  if (await esito === false) return avvisa('⚠️ Le quote sono tornate a ' + vecchio.nome + ', ma il subentro è ancora registrato: riprova ad annullarlo.');
+  avvisa('✅ Subentro annullato: ' + vecchio.nome + ' resta nell\'appartamento.');
+}
+
+// Cambio della data di un subentro già registrato (audit 2026-12-26): le due schede e le quote delle spese fra la
+// vecchia e la nuova data vanno insieme. null se la modifica non riguarda un subentro riconoscibile.
+function correzioneSubentro(c, { dataIngresso, dataUscita }) {
+  if (!c) return null;
+  const stesso = (x) => x.id !== c.id && !x.superAdmin && x.edificioId === c.edificioId && chiaveApt(x.appartamento) === chiaveApt(c.appartamento);
+  const perSubentro = (x) => /^Subentro:/.test(String(x.disabledNote || ''));
+  const esce = dataUscita !== undefined && dataUscita && c.dataUscita && dataUscita !== c.dataUscita && perSubentro(c);
+  const entra = dataIngresso && c.dataIngresso && dataIngresso !== c.dataIngresso;
+  if (!!esce === !!entra) return null;
+  const prima = esce ? c.dataUscita : c.dataIngresso, dopo = esce ? dataUscita : dataIngresso;
+  const altri = state.condomini.filter(x => stesso(x) && (esce ? x.dataIngresso === prima : x.dataUscita === prima && perSubentro(x)));
+  if (altri.length !== 1 || !dataIsoValida(dopo)) return null;
+  const vecchio = esce ? c : altri[0], nuovo = esce ? altri[0] : c;
+  if ((vecchio.dataIngresso && dopo <= vecchio.dataIngresso) || (nuovo.dataUscita && dopo >= nuovo.dataUscita)) return null;
+  const avanti = dopo > prima; // il rogito slitta: nel mezzo paga ancora chi esce
+  const da = avanti ? nuovo : vecchio, a = avanti ? vecchio : nuovo;
+  const spese = speseDaPassare(da.id, avanti ? prima : dopo, c.edificioId || state.edificioAttivo, avanti ? dopo : prima);
+  return { vecchio, nuovo, dopo, da, a, spese,
+    testo: `Il subentro da ${vecchio.nome} a ${nuovo.nome} passa dal ${dataPdf(prima)} al ${dataPdf(dopo)}. L'app aggiorna tutte e due le schede.`
+      + (spese.length ? `\n\nPassano da ${da.nome} a ${a.nome} le quote di ${spese.length === 1 ? 'questa spesa' : 'queste ' + spese.length + ' spese'}:\n` + elencoQuote(spese, da.id) : '\n\nNessuna spesa con ripartizione salvata cade fra le due date.')
+      + '\n\nSe c\'è un piano rate, poi premi "🔁 Aggiorna proposta" in Entrate.' };
+}
+function applicaDataSubentro(condomini, k) {
+  const futuro = k.dopo > ymdLocale(new Date());
+  return condomini.map(c => {
+    if (c.id === k.nuovo.id) return { ...c, dataIngresso: k.dopo };
+    if (c.id !== k.vecchio.id) return c;
+    // Come alla registrazione: con una data futura chi esce resta attivo, altrimenti è archiviato.
+    const nota = String(c.disabledNote).replace(/ dal \d{2}[-/]\d{2}[-/]\d{4}/, ' dal ' + dataPdf(k.dopo));
+    return { ...c, dataUscita: k.dopo, disabledNote: nota, disabled: !futuro, ...(futuro ? { disabledOn: '' } : c.disabled ? {} : { disabledOn: new Date().toISOString() }) };
+  });
+}
+async function spostaQuoteSubentro(k) {
+  const ids = new Set(k.spese.map(s => s.id));
+  if (ids.size) {
+    const spese = conQuotaPassata(state.spese, ids, k.da.id, k.a.id);
+    const esito = save('cm_spese', spese);
+    setState({ spese });
+    if (await esito === false) return avvisa('⚠️ Date corrette, ma le quote delle spese NON sono passate da ' + k.da.nome + ' a ' + k.a.nome + ': correggile a mano nelle spese.');
+  }
+  avvisa('✅ Subentro spostato al ' + dataPdf(k.dopo) + (ids.size ? ', con le quote di ' + ids.size + (ids.size === 1 ? ' spesa.' : ' spese.') : '.'));
 }
 
 // Solo amministratore e amministratore di edificio (come archiviare e creare condomini;
@@ -865,7 +985,7 @@ function renderModalSubentro(d) {
         </div>
         <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer">
           <input type="checkbox" id="sub-passa" checked style="width:16px;height:16px;margin-top:2px">
-          <span>Passa al nuovo condomino le quote delle spese future non ancora consuntivate${n ? ` (oggi: ${n} ${n === 1 ? 'spesa' : 'spese'})` : ''}. Le spese già consuntivate restano a chi esce.</span>
+          <span>Passa al nuovo condomino le quote delle spese dalla data del subentro in poi${n ? ` (da oggi: ${n} ${n === 1 ? 'spesa' : 'spese'})` : ''}. Se alcune sono già pagate, prima di confermare vedi l'elenco e il totale.</span>
         </label>
         <div id="sub-err" class="alert alert-warning" style="display:none;font-size:13px;margin-top:.75rem"></div>
       </div>
@@ -898,6 +1018,10 @@ function bindSchedaSubentro() {
     if (email && !await emailUsabileQui(email, edificioId, vecchio.id)) return;
     const avvisoLavori = avvisoUscitaLavori(vecchio);
     if (avvisoLavori && !await chiedi(avvisoLavori, { titolo: 'Lavori deliberati a suo carico', conferma: 'Registra il subentro', pericolo: false })) return;
+    // Registrazione in ritardo: fra le quote che passano ce ne sono di spese già pagate (decisione del 2026-12-27).
+    const pagate = document.getElementById('sub-passa').checked ? speseDaPassare(vecchio.id, data, edificioId).filter(spesaPagata) : [];
+    if (pagate.length && !await chiedi(`Dal ${dataPdf(data)} ${pagate.length === 1 ? 'c\'è già una spesa pagata' : 'ci sono già ' + pagate.length + ' spese pagate'} con una quota di ${vecchio.nome}. ${pagate.length === 1 ? 'La quota passa' : 'Le quote passano'} a ${nome}:\n\n${elencoQuote(pagate, vecchio.id)}`,
+      { titolo: 'Spese già pagate dopo la vendita', conferma: 'Registra il subentro', pericolo: false })) return;
     const nuovo = { id: newId(), nome, appartamento: vecchio.appartamento || '', email, username: '', canEdit: ruolo === 'modifica', isAdmin: false, superAdmin: false,
       edificioId, color: COLORS[state.condomini.length % COLORS.length], dataIngresso: data };
     // Data futura (CONS-023, ADV-FUNC-010): chi esce resta attivo (con accesso, email e quota) fino a quel
@@ -926,17 +1050,11 @@ function bindSchedaSubentro() {
     // save() risponde sempre true/false: si ferma solo su un rifiuto esplicito.
     if (await salvaCondomini === false) return;
     const daPassare = passaQuote ? new Set(speseDaPassare(vecchio.id, data, edificioId).map(s => s.id)) : new Set();
-    // Spese che dovevano passare al clic e ora non possono più (cancellate, consuntivate, quota già tolta).
+    // Spese che dovevano passare al clic e ora non possono più (cancellate, spostate di data, quota già tolta).
     const nonPassate = [...eranoDaPassare].filter(id => !daPassare.has(id)).length;
     let quoteOk = true;
     if (daPassare.size) {
-      const spese = state.spese.map(s => {
-        if (!daPassare.has(s.id)) return s;
-        const quota = s.split.find(x => x.id === vecchio.id).perc || 0;
-        const giaNuovo = s.split.some(x => x.id === nuovo.id);
-        const split = s.split.map(x => x.id === vecchio.id ? { ...x, perc: 0 } : x.id === nuovo.id ? { ...x, perc: (x.perc || 0) + quota } : x);
-        return { ...s, split: giaNuovo ? split : [...split, { id: nuovo.id, perc: quota, locked: false }] };
-      });
+      const spese = conQuotaPassata(state.spese, daPassare, vecchio.id, nuovo.id);
       const salvaSpese = save('cm_spese', spese);
       // ADV-TECH-024: una scheda spesa aperta nell'attesa ha ancora la ripartizione di prima; salvandola annullerebbe
       // il passaggio della quota. Se riguarda una spesa toccata, si chiude (le modifiche non salvate si perdono) e si avvisa.
@@ -946,14 +1064,14 @@ function bindSchedaSubentro() {
       quoteOk = await salvaSpese !== false;
     }
     if (!quoteOk) {
-      avvisa('⚠️ Subentro registrato per ' + nome + ' dal ' + dataPdf(data) + ', ma le quote delle spese future NON sono passate al nuovo condomino: modificale a mano nelle spese.'
+      avvisa('⚠️ Subentro registrato per ' + nome + ' dal ' + dataPdf(data) + ', ma le quote delle spese NON sono passate al nuovo condomino: modificale a mano nelle spese.'
         + (daPassare.size > MAX_SCRITTURE_SALVATAGGIO ? ' Le spese da passare sono più di ' + MAX_SCRITTURE_SALVATAGGIO + ' (il massimo per volta): chiedi assistenza.' : ''));
     } else if (nonPassate) {
       avvisa('⚠️ Subentro registrato per ' + nome + ' dal ' + dataPdf(data) + ', ma ' + (daPassare.size ? 'solo ' + daPassare.size + ' spese hanno passato la quota: ' : 'nessuna quota è passata: ')
-        + nonPassate + ' ' + (nonPassate === 1 ? 'spesa è cambiata' : 'spese sono cambiate') + ' mentre il subentro si salvava (modificata, consuntivata o eliminata). Controlla le quote nelle spese.');
+        + nonPassate + ' ' + (nonPassate === 1 ? 'spesa è cambiata' : 'spese sono cambiate') + ' mentre il subentro si salvava (modificata o eliminata). Controlla le quote nelle spese.');
     } else {
       avvisa('✅ Subentro registrato: ' + nome + ' dal ' + dataPdf(data)
-        + (daPassare.size ? ', con le quote di ' + daPassare.size + ' spese future.' : '.'));
+        + (daPassare.size ? ', con le quote di ' + daPassare.size + (daPassare.size === 1 ? ' spesa.' : ' spese.') : '.'));
     }
     if (!email) avvisa('Ricorda di aggiungere l\'email di ' + nome + ' per l\'accesso.');
   });

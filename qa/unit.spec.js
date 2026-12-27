@@ -904,7 +904,7 @@ describe('UNIT — subentri (date di ingresso e uscita)', () => {
       assert.ok(Math.abs(e.saldo - r.saldo) < 0.001, `${nome}: ${e.saldo} vs ${r.saldo}`);
     }
   });
-  it('subentro: archivia chi esce, crea chi entra e passa solo le quote future non consuntivate', async () => {
+  it('subentro in ritardo: passano le quote dalla data in poi, anche già pagate, dopo averne mostrato elenco e totale (103)', async () => {
     const app = base();
     const st = app.__get('state');
     app.__set('state', { ...st,
@@ -922,6 +922,11 @@ describe('UNIT — subentri (date di ingresso e uscita)', () => {
       'sub-email': { value: 'elena@esempio.it' }, 'sub-ruolo': { value: 'lettura' }, 'sub-passa': { checked: true }, 'sub-err': { style: {} } };
     app.document.getElementById = (id) => campi[id] || null;
     app.bindSchedaSubentro();
+    const domande = [], prima = app.__get('state');
+    app.chiedi = async (t) => { domande.push(t); return false; };
+    await campi['btn-sub-conferma'].onclick();
+    assert.strictEqual(app.__get('state'), prima, 'senza conferma non cambia nulla');
+    app.chiedi = async () => true;
     await campi['btn-sub-conferma'].onclick();
     const s = app.__get('state');
     const dario = s.condomini.find((c) => c.id === 201), elena = s.condomini.find((c) => c.nome === 'Elena');
@@ -929,7 +934,9 @@ describe('UNIT — subentri (date di ingresso e uscita)', () => {
     assert.strictEqual(elena.appartamento, 'Int. 3'); assert.strictEqual(elena.dataIngresso, `${Y}-01-01`);
     assert.strictEqual(elena.canEdit, false); assert.strictEqual(elena.edificioId, 1);
     const split = (id) => s.spese.find((x) => x.id === id).split;
-    assert.strictEqual(split(1).find((x) => x.id === 201).perc, 50);   // consuntivata: resta a chi esce
+    assert.strictEqual(split(1).find((x) => x.id === 201).perc, 0);    // già pagata, ma dopo la vendita: è di chi entra
+    assert.strictEqual(split(1).find((x) => x.id === elena.id).perc, 50);
+    assert.ok(/spesa pagata[\s\S]*Totale: [^\n]*50,00/.test(domande.join()), domande.join());
     assert.strictEqual(split(3).find((x) => x.id === 201).perc, 50);   // precedente al subentro
     assert.strictEqual(split(2).find((x) => x.id === 201).perc, 0);
     assert.strictEqual(split(2).find((x) => x.id === elena.id).perc, 50);
@@ -3022,14 +3029,14 @@ describe('UNIT — lotto A: subentro futuro, rappresentante, editor, millesimi, 
       assert.strictEqual(s.split.find((x) => x.id !== 201).perc, 100);
       assert.ok(t.app.__alerts.some((m) => /^✅ Subentro registrato/.test(m)), t.app.__alerts.join('|'));
     });
-    it('se nell\'attesa la spesa diventa consuntivata (quota non più passabile) non si dice "Subentro registrato" e basta: avviso', async () => {
+    it('se nell\'attesa la spesa viene eliminata non si dice "Subentro registrato" e basta: avviso', async () => {
       const t = prepara();
       const p = t.clic();
       await new Promise((r) => setTimeout(r, 0));
-      t.app.__set('state', { ...t.app.__get('state'), spese: t.app.__get('state').spese.map((s) => ({ ...s, consuntivo: '900' })) });
+      t.app.__set('state', { ...t.app.__get('state'), spese: [] });
       t.sblocca();
       await p;
-      assert.strictEqual(t.salvateSpese.length, 0, 'quote passate su una spesa consuntivata');
+      assert.strictEqual(t.salvateSpese.length, 0, 'quote passate su una spesa eliminata');
       assert.ok(!t.app.__alerts.some((m) => /^✅ Subentro registrato/.test(m)), t.app.__alerts.join('|'));
       assert.ok(t.app.__alerts.some((m) => /nessuna quota è passata/.test(m)), t.app.__alerts.join('|'));
     });
@@ -4552,6 +4559,91 @@ describe('UNIT — salvataggi e linea che cade (audit 2026-12-26)', () => {
     app._fb = fb(async () => { throw caduta(); });
     await assert.rejects(() => app.scriviImpostazione(1, 'email', { aggiornatoDa: 'u' }, 'v9'), /connessione è caduta/);
     await assert.rejects(() => app.impostazioneCambiataAltrove(1, 'email', 'v9', 'Email', () => {}), /manca la connessione/);
+  });
+});
+
+describe('UNIT — vendite e delibere corrette dopo (audit 2026-12-26)', () => {
+  const Y = 2027;
+  const sp = (id, data, extra = {}) => ({ id, data, titolo: 'S' + id, categoria: 'altro', preventivo: '1000', consuntivo: '', edificioId: 1, split: [{ id: 101, perc: 50 }, { id: 102, perc: 50 }], ...extra });
+  const mk = (extra = {}, now = '2027-06-20T10:00:00') => {
+    const app = loadApp({ now });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'E' }], pendingFiles: [], fornitori: [], entrate: [], delibere: [], spese: [],
+      user: { id: 900, nome: 'Admin', isAdmin: true, canEdit: true, edificioId: 1 }, ...extra });
+    app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    app.salvati = []; app.save = async (k) => { app.salvati.push(k); return true; };
+    app.domande = []; app.risposta = true; app.chiedi = async (t) => { app.domande.push(t); return app.risposta; };
+    return app;
+  };
+  const perc = (app, id, chi) => app.__get('state').spese.find((s) => s.id === id).split.find((x) => x.id === chi)?.perc || 0;
+  const campi = (app, v) => { const c = { 'm-nome': 'Anna', 'm-apt': 'Int. 1', 'm-email': '', 'm-ruolo': 'lettura', 'm-edificio': '1', 'm-tel': '', 'm-username': '', ...v };
+    app.document.getElementById = (id) => (id in c ? { value: c[id] } : null); };
+  const vendita = (data, disabled = true) => [
+    { id: 101, nome: 'Anna', appartamento: 'Int. 1', edificioId: 1, dataUscita: data, disabled, disabledNote: 'Subentro: Carlo dal ' + data.split('-').reverse().join('/') },
+    { id: 102, nome: 'Bruno', appartamento: 'Int. 2', edificioId: 1 },
+    { id: 105, nome: 'Carlo', appartamento: 'Int. 1', edificioId: 1, dataIngresso: data }];
+  const diCarlo = [{ id: 105, perc: 50 }, { id: 102, perc: 50 }];
+
+  it('104: il rogito slitta dal 1° aprile al 1° giugno: le due schede e le quote in mezzo tornano ad Anna, dopo conferma', async () => {
+    const app = mk({ condomini: vendita('2027-04-01'), spese: [sp(1, '2027-03-10'), sp(2, '2027-04-10', { split: diCarlo, consuntivo: '1000' }), sp(3, '2027-05-31', { split: diCarlo }), sp(4, '2027-06-01', { split: diCarlo })] });
+    campi(app, { 'm-uscita': '2027-06-01', 'm-ingresso': '' });
+    app.risposta = false;
+    await app.salvaSchedaCondomino({ data: { id: 101 } });
+    assert.strictEqual(app.salvati.length, 0);
+    assert.ok(/da Carlo a Anna le quote di queste 2 spese[\s\S]*Totale: [^\n]*1000,00/.test(app.domande[0]), app.domande[0]);
+    app.risposta = true;
+    await app.salvaSchedaCondomino({ data: { id: 101 } });
+    const c = app.__get('state').condomini;
+    assert.strictEqual(c.find((x) => x.id === 105).dataIngresso, '2027-06-01');
+    assert.ok(c.find((x) => x.id === 101).dataUscita === '2027-06-01' && /Subentro: Carlo dal 01\/06\/2027/.test(c.find((x) => x.id === 101).disabledNote));
+    assert.deepStrictEqual([1, 2, 3, 4].map((id) => [perc(app, id, 101), perc(app, id, 105)]), [[50, 0], [50, 0], [50, 0], [0, 50]]);
+    assert.deepStrictEqual([...app.salvati], ['cm_condomini', 'cm_spese'].map(String));
+  });
+  it('104: data anticipata dalla scheda di chi entra: le quote passano a Carlo; con una data futura Anna torna attiva', async () => {
+    const app = mk({ condomini: vendita('2027-06-01'), spese: [sp(1, '2027-04-10'), sp(2, '2027-02-10')] });
+    campi(app, { 'm-nome': 'Carlo', 'm-ingresso': '2027-04-01', 'm-uscita': '' });
+    await app.salvaSchedaCondomino({ data: { id: 105 } });
+    assert.deepStrictEqual([perc(app, 1, 105), perc(app, 1, 101), perc(app, 2, 101)], [50, 0, 50]);
+    const b = mk({ condomini: vendita('2027-06-01') });
+    campi(b, { 'm-uscita': '2027-09-01', 'm-ingresso': '' });
+    await b.salvaSchedaCondomino({ data: { id: 101 } });
+    assert.strictEqual(b.__get('state').condomini.find((x) => x.id === 101).disabled, false);
+  });
+  it('104: modifiche senza cambio di data, o senza un subentro riconoscibile, non chiedono nulla', async () => {
+    const app = mk({ condomini: vendita('2027-06-01') });
+    campi(app, { 'm-uscita': '2027-06-01', 'm-ingresso': '' });
+    await app.salvaSchedaCondomino({ data: { id: 101 } });
+    campi(app, { 'm-nome': 'Bruno', 'm-apt': 'Int. 2', 'm-ingresso': '2020-01-01' });
+    await app.salvaSchedaCondomino({ data: { id: 102 } });
+    assert.strictEqual(app.domande.length, 0);
+  });
+  it('122: la vendita salta: Anna resta, Carlo si toglie e le quote tornano; con un versamento o a data arrivata no', async () => {
+    const dati = () => ({ condomini: vendita('2027-09-01', false), spese: [sp(1, '2027-10-01', { split: [{ id: 101, perc: 0 }, { id: 102, perc: 50 }, { id: 105, perc: 50 }] })],
+      entrate: [{ id: 9, condominoId: 105, importo: '10', data: '2027-10-01', previsionale: true, pianoRataAuto: true, edificioId: 1 }] });
+    const app = mk(dati());
+    await app.annullaSubentro(105);
+    const st = app.__get('state');
+    assert.deepStrictEqual(Array.from(st.condomini, (c) => c.id), [101, 102]);
+    assert.ok(!st.condomini[0].dataUscita && !st.condomini[0].disabledNote);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(st.spese[0].split)), [{ id: 101, perc: 50 }, { id: 102, perc: 50 }]);
+    assert.strictEqual(st.entrate.length, 0);
+    assert.deepStrictEqual([...app.salvati], ['cm_spese', 'cm_entrate', 'cm_condomini']);
+    const v = mk({ ...dati(), entrate: [{ id: 9, condominoId: 105, importo: '10', data: '2027-06-01', edificioId: 1 }] });
+    await v.annullaSubentro(105);
+    assert.ok(v.salvati.length === 0 && /già un versamento/.test(v.__alerts.join()));
+    const tardi = mk(dati(), '2027-09-02T10:00:00');
+    await tardi.annullaSubentro(105);
+    assert.strictEqual(tardi.salvati.length, 0);
+    const editor = mk({ ...dati(), user: { id: 2, canEdit: true, edificioId: 1 } });
+    await editor.annullaSubentro(105);
+    assert.strictEqual(editor.salvati.length, 0);
+  });
+  it('123: cambiare o eliminare una delibera elenca le spese collegate; senza spese nessuna domanda in più', () => {
+    const d = { id: 77, descrizioneSintetica: 'Tetto', dataApprovazione: '2027-02-10', stato: 'approvata', edificioId: 1 };
+    const app = mk({ delibere: [d], spese: [sp(1, '2027-08-01', { tipoSpesa: 'straordinaria', delibereRifId: 77 }), sp(2, '2027-08-01')] });
+    const t = app.avvisoSpeseDelibera(d, '2027-07-10');
+    assert.ok(/Una spesa è collegata/.test(t) && /S1/.test(t) && !/S2/.test(t) && /dal 10\/02\/2027 al 10\/07\/2027/.test(t), t);
+    assert.ok(/nel giorno della spesa/.test(app.avvisoSpeseDelibera(d, null)));
+    assert.strictEqual(app.avvisoSpeseDelibera({ ...d, id: 78 }, null), '');
   });
 });
 
