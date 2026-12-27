@@ -292,12 +292,16 @@ function bindSplit() {
   };
 
   // ── cambio data: le righe seguono chi abitava alla data ───────────────
+  let gruppoCambiato = false; // le righe sono state rifatte: i millesimi si ripropongono qui sotto
   if (tbody.dataset.segueData === '1') {
     const seguiCompetenza = () => {
       const data = dataCompetenzaDalForm();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return;
       const idsNuovi = condominiAllaData(data).filter(c => c.edificioId === state.edificioAttivo).map(c => c.id);
       if (!idsNuovi.length) return;
+      // Stesse persone: le quote restano quelle che ci sono (millesimi compresi).
+      const base = new Set(cidsBase());
+      if (base.size === idsNuovi.length && idsNuovi.every(id => base.has(String(id)))) return;
       const percs = getPercInputs(), locked = getLocked();
       const attuali = [...document.querySelectorAll('.split-perc-inp')].map(inp => ({
         id: parseInt(inp.dataset.cid), base: isBase(inp), perc: percs[inp.dataset.cid] || 0, locked: !!locked[inp.dataset.cid] }));
@@ -310,6 +314,7 @@ function bindSplit() {
       collegaRighe();
       aggiornaAggiungibili();
       updateTotals();
+      gruppoCambiato = true;
     };
     ['m-data', 'm-tipo', 'm-delibera-rif'].forEach(id => document.getElementById(id)?.addEventListener('change', seguiCompetenza));
   }
@@ -332,7 +337,8 @@ function bindSplit() {
   function applicaMillesimi(silenzioso) {
     const sel = document.getElementById('split-tabella');
     if (!sel) return;
-    const data = document.getElementById('m-data')?.value || ymdLocale(new Date());
+    // Chi paga si guarda alla data di competenza: quella della delibera per un lavoro deliberato.
+    const data = dataCompetenzaDalForm() || ymdLocale(new Date());
     const p = propostaMillesimi(sel.value, data);
     const nota = document.getElementById('split-mill-nota');
     if (!p) { if (!silenzioso) avvisa('⚠️ La tabella "' + (sel.selectedOptions[0]?.textContent || '') + '" non ha millesimi per chi abita nel condominio a quella data.'); return; }
@@ -361,10 +367,20 @@ function bindSplit() {
     document.getElementById('m-cat')?.addEventListener('change', (e) => {
       if (!nonToccata()) return;
       selTab.value = tabellaPerCategoria(e.target.value);
-      applicaMillesimi(true);
+      if (millesimiAttiviAlla(document.getElementById('m-data').value)) applicaMillesimi(true);
     });
-    document.getElementById('m-data')?.addEventListener('change', () => {
-      if (!nonToccata()) return;
+    const riproponi = () => {
+      const rifatte = gruppoCambiato;
+      gruppoCambiato = false;
+      if (!nonToccata()) {
+        // Con una quota scritta a mano le altre sono state ridivise: la scritta "dai millesimi" non vale più.
+        if (rifatte && selTab.dataset.applicata === '1') {
+          selTab.dataset.applicata = '0';
+          const nota = document.getElementById('split-mill-nota');
+          if (nota) nota.textContent = 'Sono cambiate le persone: le quote non bloccate sono state ridivise in parti uguali, senza millesimi. Controllale prima di salvare.';
+        }
+        return;
+      }
       if (millesimiAttiviAlla(document.getElementById('m-data').value)) applicaMillesimi(true);
       else if (selTab.dataset.applicata === '1') {
         // Data prima dell'attivazione: come per i condomini senza millesimi, parti uguali.
@@ -373,7 +389,8 @@ function bindSplit() {
         const nota = document.getElementById('split-mill-nota');
         if (nota) nota.textContent = 'Data precedente all\'attivazione dei millesimi: parti uguali. Modifica % o € per ogni condomino.';
       }
-    });
+    };
+    ['m-data', 'm-tipo', 'm-delibera-rif'].forEach(id => document.getElementById(id)?.addEventListener('change', riproponi));
   }
 
   const btnResetLock = document.getElementById('split-reset-lock');

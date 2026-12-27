@@ -989,6 +989,9 @@ function bindAzioniEntrate() {
         .map(e => e.pianoRataN + ':' + e.condominoId)
     );
     const usedKeys = new Set();
+    const scrittiOra = new Set(); // rate previste appena aggiornate dal piano nuovo
+    // Uscito = archiviato, oppure con la data di uscita già arrivata (subentro registrato in anticipo).
+    const uscito = (cond) => !!cond && (!!cond.disabled || uscitaArrivata(cond));
 
     let entrate = [...state.entrate];
     let creati = 0, aggiornati = 0, saltati = 0;
@@ -996,6 +999,9 @@ function bindAzioniEntrate() {
     for (const r of piano.rate) {
       for (const c of r.perCondomino) {
         const key = r.n + ':' + c.id;
+        // Rata ancora da pagare di chi è uscito, scaduta quando c'era: resta sua, com'era (D1).
+        const giaSua = vecchieByKey.get(key), chi = state.condomini.find(x => x.id === c.id && x.edificioId === edId);
+        if (giaSua && uscito(chi) && importoNum(giaSua.importo) > 0 && attivoAllaData(chi, giaSua.data)) { usedKeys.add(key); continue; }
         const descrizione = 'Piano rate ' + annoSel + ' - Rata ' + r.n + ' (' + r.mese + ')' + (c.debito ? ' — di cui ' + fmt(c.debito) + ' di arretrato' : '');
         if (c.fuoriCompetenza) {
           // Rata con scadenza in un giorno in cui non c'è (esce o non è ancora entrato): una proposta già creata
@@ -1020,6 +1026,7 @@ function bindAzioniEntrate() {
           entrate = entrate.map(e => e.id === esistente.id
             ? { ...e, importo: String(c.importo), importoPrevisto: String(c.importo), data: r.data, descrizione }
             : e);
+          scrittiOra.add(esistente.id);
           aggiornati++;
         } else {
           entrate.push({
@@ -1049,11 +1056,11 @@ function bindAzioniEntrate() {
     entrate = entrate.map(e => {
       if (!vecchieByKey.has(e.pianoRataN + ':' + e.condominoId) || vecchieByKey.get(e.pianoRataN + ':' + e.condominoId).id !== e.id) return e;
       const cond = state.condomini.find(x => x.id === e.condominoId && x.edificioId === edId);
-      if (!cond || !cond.disabled || importoNum(e.importo) === 0 || attivoAllaData(cond, e.data)) return e;
+      if (!uscito(cond) || scrittiOra.has(e.id) || importoNum(e.importo) === 0 || attivoAllaData(cond, e.data)) return e;
       aggiornati++;
       return { ...e, importo: '', importoPrevisto: '0', descrizione: String(e.descrizione || '').replace(/ — fuori competenza$/, '') + ' — fuori competenza', fuoriCompetenza: true };
     });
-    const usciti = new Set(state.condomini.filter(c => c.edificioId === edId && c.disabled).map(c => c.id));
+    const usciti = new Set(state.condomini.filter(c => c.edificioId === edId && uscito(c)).map(c => c.id));
     const daRimuovere = vecchieProposte.filter(e => !usedKeys.has(e.pianoRataN + ':' + e.condominoId) && !usciti.has(e.condominoId));
     if (daRimuovere.length) {
       const idsRimuovi = new Set(daRimuovere.map(e=>e.id));
