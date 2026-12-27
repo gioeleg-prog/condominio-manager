@@ -517,7 +517,7 @@ async function fbSaveKeyNow(key, val, opz = {}) {
     else {
       const { db, doc, runTransaction, getDocFromServer } = window._fb;
       const ref = doc(db, 'appdata', key), value = JSON.stringify(val);
-      await conLinea(() => runTransaction(db, async (tx) => { await controllaGlobale(key, () => tx.get(ref)); tx.set(ref, { value }); }),
+      await conLinea(() => runTransaction(db, async (tx) => { await controllaGlobale(key, () => tx.get(ref)); tx.set(ref, { value, _updatedBy: state.user?.uid || null }); }), // firma per il registro modifiche
         async () => { const s = await getDocFromServer(ref); return s.exists() && s.data().value === value; });
     }
     setServerSnap(key, val);

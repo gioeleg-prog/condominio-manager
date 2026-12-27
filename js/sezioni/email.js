@@ -213,7 +213,8 @@ function renderModalEmailEstratti(d) {
 // ─── Promemoria rate ──────────────────────────────────────────────
 function situazioneRate(c) {
   const oggi = ymdLocale(new Date());
-  const prossima = state.entrate.filter(e => e.condominoId === c.id && e.previsionale && String(e.data || '') >= oggi)
+  // Una rata senza importo (persa la competenza) non è da ricordare.
+  const prossima = state.entrate.filter(e => e.condominoId === c.id && e.previsionale && parseFloat(e.importo) > 0 && String(e.data || '') >= oggi)
     .sort((a, b) => String(a.data).localeCompare(String(b.data)))[0] || null;
   let saldo = null;
   try { saldo = datiEstratto(c.id, new Date().getFullYear()).saldo; } catch (e) { saldo = null; }

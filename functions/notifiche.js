@@ -135,6 +135,20 @@ async function apriStorico(buildingId, idLog, dati) {
   }
 }
 
+// Promemoria automatici: un invio già aperto si riprende se non è riuscito (errore, fermato dai limiti, a metà),
+// fino a MAX_TENTATIVI volte. null = già fatto. Per un invio riuscito in parte restano solo quelli non raggiunti.
+const MAX_TENTATIVI = 4;
+async function riprendiStorico(buildingId, idLog) {
+  const ref = db().doc(`buildings/${buildingId}/invii/${idLog}`);
+  return db().runTransaction(async (tx) => {
+    const v = (await tx.get(ref)).data();
+    const fermo = v?.stato === 'in invio' && Date.now() - (v.creatoIl?.toMillis?.() || 0) > 3600000;
+    if (!v || !(fermo || ['errore', 'bloccata', 'in parte'].includes(v.stato)) || (v.tentativi || 1) >= MAX_TENTATIVI) return null;
+    tx.update(ref, { stato: 'in invio', tentativi: (v.tentativi || 1) + 1, creatoIl: FieldValue.serverTimestamp(), errore: FieldValue.delete(), errori: FieldValue.delete() });
+    return { ref, solo: v.stato === 'in parte' ? new Set((v.errori || []).map((x) => String(x.id))) : null };
+  });
+}
+
 async function spedisci({ a, ccn, oggetto, html, testo, allegati }) {
   if (EMULATORE) return;
   await trasporto().sendMail({
@@ -175,11 +189,18 @@ async function inviaCollettiva(buildingId, idLog, { destinatari, esclusi = [], o
 
 // Un'email per ciascuno (estratti conto, promemoria): una voce di storico con l'esito di ognuno.
 // orario: false per i promemoria automatici (contano solo sui destinatari del giorno).
-async function inviaSingole(buildingId, idLog, { messaggi, esclusi = [], oggetto, info, orario = true }) {
-  const ref = await apriStorico(buildingId, idLog, { ...info, oggetto, n: messaggi.length, esclusi,
+// riprendi: true per quelli automatici, che la volta dopo ritentano un invio non riuscito.
+async function inviaSingole(buildingId, idLog, { messaggi, esclusi = [], oggetto, info, orario = true, riprendi = false }) {
+  let ref = await apriStorico(buildingId, idLog, { ...info, oggetto, n: messaggi.length, esclusi,
     destinatari: messaggi.map((m) => ({ id: m.id, nome: m.nome, email: m.email })) });
-  if (!ref) return { saltata: true };
-  if (!messaggi.length) { await ref.update({ stato: 'nessun destinatario' }); return { inviati: 0, errori: [] }; }
+  let giaRaggiunti = false;
+  if (!ref) {
+    const r = riprendi ? await riprendiStorico(buildingId, idLog) : null;
+    if (!r) return { saltata: true };
+    ref = r.ref;
+    if (r.solo) { giaRaggiunti = true; messaggi = messaggi.filter((m) => r.solo.has(String(m.id))); }
+  }
+  if (!messaggi.length) { await ref.update({ stato: giaRaggiunti ? 'inviata' : 'nessun destinatario' }); return { inviati: 0, errori: [] }; }
   const bloccata = await nelLimite(ref, buildingId, messaggi.length, orario);
   if (bloccata) return bloccata;
   const errori = [];
@@ -187,7 +208,7 @@ async function inviaSingole(buildingId, idLog, { messaggi, esclusi = [], oggetto
     try { await spedisci({ a: m.email, oggetto: m.oggetto, html: m.html, testo: m.testo, allegati: m.allegati }); }
     catch (e) { errori.push({ id: m.id, nome: m.nome, errore: unaRiga(e.message, 200) }); }
   }
-  await ref.update({ stato: errori.length ? (errori.length === messaggi.length ? 'errore' : 'in parte') : (EMULATORE ? 'simulata' : 'inviata'),
+  await ref.update({ stato: errori.length ? (errori.length === messaggi.length && !giaRaggiunti ? 'errore' : 'in parte') : (EMULATORE ? 'simulata' : 'inviata'),
     errori, inviataIl: FieldValue.serverTimestamp() });
   return { inviati: messaggi.length - errori.length, errori };
 }
@@ -320,12 +341,13 @@ async function inviaDaApp(request) {
           testo: `${edificio}\n\nCiao ${c.nome}, in allegato il tuo estratto conto${v.anno ? ' ' + v.anno : ''}.\n\n${messaggio}\n\n${SITO}` };
       }
       const righe = [];
-      if (v.rataImporto) righe.push(`la rata di <strong>${escHtml(euro(v.rataImporto))}</strong>${v.rataData ? ` prevista per il <strong>${escHtml(dataIt(v.rataData))}</strong>` : ''}`);
+      const conRata = Number(v.rataImporto) > 0; // una rata senza importo non si ricorda ("€ 0,00")
+      if (conRata) righe.push(`la rata di <strong>${escHtml(euro(v.rataImporto))}</strong>${v.rataData ? ` prevista per il <strong>${escHtml(dataIt(v.rataData))}</strong>` : ''}`);
       const saldoTxt = typeof v.saldo === 'number' && v.saldo < 0 ? `<p style="font-size:15px;line-height:1.55;margin:0 0 10px">Il tuo saldo attuale è di <strong>${escHtml(euro(v.saldo))}</strong>.</p>` : '';
-      const oggetto = unaRiga(d.oggetto || (v.rataData ? `Promemoria rata del ${dataIt(v.rataData)}` : 'Promemoria versamenti condominio'));
+      const oggetto = unaRiga(d.oggetto || (conRata && v.rataData ? `Promemoria rata del ${dataIt(v.rataData)}` : 'Promemoria versamenti condominio'));
       return { ...c, oggetto,
         html: pagina(edificio, 'Promemoria', `<p style="font-size:15px;line-height:1.55;margin:0 0 10px">Ciao ${escHtml(c.nome)}, ti ricordiamo ${righe.length ? righe.join('') : 'i versamenti per il condominio'}.</p>${saldoTxt}${paragrafi(messaggio)}<p style="font-size:14px;color:#636363;margin:0">Se hai già versato, non serve fare nulla: l'amministratore lo registrerà.</p>`),
-        testo: `${edificio}\n\nCiao ${c.nome}, ti ricordiamo ${v.rataImporto ? `la rata di ${euro(v.rataImporto)}${v.rataData ? ' prevista per il ' + dataIt(v.rataData) : ''}` : 'i versamenti per il condominio'}.${typeof v.saldo === 'number' && v.saldo < 0 ? `\nSaldo attuale: ${euro(v.saldo)}.` : ''}\n\n${messaggio}\n\nSe hai già versato, non serve fare nulla.\n\n${SITO}` };
+        testo: `${edificio}\n\nCiao ${c.nome}, ti ricordiamo ${conRata ? `la rata di ${euro(v.rataImporto)}${v.rataData ? ' prevista per il ' + dataIt(v.rataData) : ''}` : 'i versamenti per il condominio'}.${typeof v.saldo === 'number' && v.saldo < 0 ? `\nSaldo attuale: ${euro(v.saldo)}.` : ''}\n\n${messaggio}\n\nSe hai già versato, non serve fare nulla.\n\n${SITO}` };
     });
     if (byte > MAX_ALLEGATI_BYTE * 2) throw new HttpsError('invalid-argument', 'Troppi PDF in un solo invio: dividi in più volte.');
     const oggettoStorico = d.tipo === 'estratti' ? `Estratti conto ${voci[0]?.anno || ''}`.trim() : 'Promemoria rate';
@@ -365,85 +387,105 @@ function uscitaArrivata(m, oggi = dataTraGiorni(0)) {
   return dataIsoValida(t) && t <= oggi;
 }
 
+// Le rate da oggi al giorno del preavviso non ancora ricordate: ogni rata ha un suo id di invio, quindi parte una
+// volta sola, e una mattina saltata o un invio non riuscito si recuperano il giorno dopo (audit 2026-12-27).
 async function inviaPromemoriaRate() {
-  const edifici = await db().collection('buildings').listDocuments();
+  return perOgniCondominio('rate', rateDiUnCondominio);
+}
+
+// Un condominio con un problema non toglie i promemoria agli altri; l'errore si segnala alla fine.
+async function perOgniCondominio(cosa, invia) {
   let n = 0;
-  for (const e of edifici) {
-    const imp = (await e.collection('impostazioni').doc('email').get()).data() || {};
-    if (imp.promemoriaAuto !== true) continue;
-    const giorni = Math.min(15, Math.max(1, parseInt(imp.giorniPreavviso, 10) || 3));
-    const giorno = dataTraGiorni(giorni);
-    const rate = (await e.collection('payments').where('data', '==', giorno).get()).docs
-      .map((d) => ({ id: d.id, ...d.data() })).filter((r) => !r._deleted && r.previsionale === true);
-    if (!rate.length) continue;
-    const mappa = await condomini(e.id);
-    const edificio = await nomeEdificio(e.id);
-    for (const r of rate) {
-      const c = mappa.get(String(r.condominoId));
-      if (motivoEsclusione(c)) continue;
-      const oggetto = `Promemoria rata del ${dataIt(r.data)}: ${euro(r.importo)}`;
-      const esito = await inviaSingole(e.id, `auto_rata_${r.id}_${r.data}`, {
-        oggetto, info: { tipo: 'promemoria-auto', recordId: r.id }, orario: false,
-        messaggi: [{ id: String(r.condominoId), nome: c.nome || '', email: String(c.email).trim(), oggetto,
-          html: pagina(edificio, 'Promemoria rata', `<p style="font-size:15px;line-height:1.55;margin:0 0 10px">Ciao ${escHtml(c.nome || '')}, ti ricordiamo la rata di <strong>${escHtml(euro(r.importo))}</strong> prevista per il <strong>${escHtml(dataIt(r.data))}</strong>.</p>`
-            + (r.descrizione ? `<p style="font-size:14px;color:#636363;margin:0 0 10px">${escHtml(r.descrizione)}</p>` : '')
-            + '<p style="font-size:14px;color:#636363;margin:0">Se l\'hai già versata, non serve fare nulla: l\'amministratore la registrerà.</p>'),
-          testo: `${edificio}\n\nCiao ${c.nome || ''}, ti ricordiamo la rata di ${euro(r.importo)} prevista per il ${dataIt(r.data)}.\nSe l'hai già versata, non serve fare nulla.\n\n${SITO}` }],
-      });
-      if (!esito.saltata && !esito.bloccata) n++;
-    }
+  const falliti = [];
+  for (const e of await db().collection('buildings').listDocuments()) {
+    try { n += await invia(e); } catch (err) { falliti.push(`${e.id}: ${err.message}`); }
+  }
+  if (falliti.length) throw new Error(`Promemoria ${cosa} non riusciti: ${falliti.join('; ')}`);
+  return n;
+}
+
+async function rateDiUnCondominio(e) {
+  let n = 0;
+  const imp = (await e.collection('impostazioni').doc('email').get()).data() || {};
+  if (imp.promemoriaAuto !== true) return 0;
+  const giorni = Math.min(15, Math.max(1, parseInt(imp.giorniPreavviso, 10) || 3));
+  const rate = (await e.collection('payments').where('data', '>=', oggiRoma()).where('data', '<=', dataTraGiorni(giorni)).get()).docs
+    .map((d) => ({ id: d.id, ...d.data() })).filter((r) => !r._deleted && r.previsionale === true && Number(r.importo) > 0);
+  if (!rate.length) return 0;
+  const mappa = await condomini(e.id);
+  const edificio = await nomeEdificio(e.id);
+  for (const r of rate) {
+    const c = mappa.get(String(r.condominoId));
+    if (motivoEsclusione(c)) continue;
+    const oggetto = `Promemoria rata del ${dataIt(r.data)}: ${euro(r.importo)}`;
+    const esito = await inviaSingole(e.id, `auto_rata_${r.id}_${r.data}`, {
+      oggetto, info: { tipo: 'promemoria-auto', recordId: r.id }, orario: false, riprendi: true,
+      messaggi: [{ id: String(r.condominoId), nome: c.nome || '', email: String(c.email).trim(), oggetto,
+        html: pagina(edificio, 'Promemoria rata', `<p style="font-size:15px;line-height:1.55;margin:0 0 10px">Ciao ${escHtml(c.nome || '')}, ti ricordiamo la rata di <strong>${escHtml(euro(r.importo))}</strong> prevista per il <strong>${escHtml(dataIt(r.data))}</strong>.</p>`
+          + (r.descrizione ? `<p style="font-size:14px;color:#636363;margin:0 0 10px">${escHtml(r.descrizione)}</p>` : '')
+          + '<p style="font-size:14px;color:#636363;margin:0">Se l\'hai già versata, non serve fare nulla: l\'amministratore la registrerà.</p>'),
+        testo: `${edificio}\n\nCiao ${c.nome || ''}, ti ricordiamo la rata di ${euro(r.importo)} prevista per il ${dataIt(r.data)}.\nSe l'hai già versata, non serve fare nulla.\n\n${SITO}` }],
+    });
+    if (!esito.saltata && !esito.bloccata) n++;
   }
   return n;
 }
 
 // ─── Scadenze del condominio (buildings/{b}/deadlines) ─────────────
-// Email ai soli amministratori del condominio, 30 e 7 giorni prima e poi una volta alla settimana finché
-// la scadenza resta aperta (dal giorno dopo). Un messaggio solo per giorno, con tutte le scadenze del giorno.
+// Email ai soli amministratori del condominio: 30 e 7 giorni prima, il giorno stesso e poi una volta alla
+// settimana finché la scadenza resta aperta (dal giorno dopo). Un messaggio solo per giorno, con tutte le
+// scadenze del giorno. Conta il promemoria dovuto e non ancora partito, non il giorno esatto (audit 2026-12-27):
+// così una scadenza aggiunta all'ultimo si ricorda la mattina dopo e una mattina saltata si recupera.
 function giorniA(data, oggi) { return Math.round((Date.parse(`${data}T00:00:00Z`) - Date.parse(`${oggi}T00:00:00Z`)) / 86400000); }
-function daRicordare(s, oggi = oggiRoma()) {
-  if (!s || s._deleted || s.chiusa === true || s.promemoria === false || !dataIsoValida(s.data)) return false;
+// Quale promemoria spetta oggi: '30' (da 30 a 24 giorni prima, il margine per recuperarlo), '7', '0' (il giorno
+// stesso), 'r0', 'r1'… (settimane di ritardo); null = nessuno.
+function promemoriaDovuto(s, oggi = oggiRoma()) {
+  if (!s || s._deleted || s.chiusa === true || s.promemoria === false || !dataIsoValida(s.data)) return null;
   const g = giorniA(s.data, oggi);
-  return g === 30 || g === 7 || (g < 0 && (-g - 1) % 7 === 0);
+  if (g < 0) return 'r' + Math.floor((-g - 1) / 7);
+  if (g === 0) return '0';
+  if (g <= 7) return '7';
+  return g <= 30 && g >= 24 ? '30' : null;
 }
+// Segno del promemoria, conservato nello storico dell'invio: con una data nuova si ricomincia.
+const segnoPromemoria = (s, oggi) => `${s.id}|${s.data}|${promemoriaDovuto(s, oggi)}`;
 function quandoScade(s, oggi) {
   const g = giorniA(s.data, oggi);
   if (g < 0) return `scaduta da ${-g} ${g === -1 ? 'giorno' : 'giorni'}`;
-  return `fra ${g} giorni`;
+  return g === 0 ? 'scade oggi' : `fra ${g} ${g === 1 ? 'giorno' : 'giorni'}`;
 }
 
 async function inviaPromemoriaScadenze(oggi = oggiRoma()) {
-  const edifici = await db().collection('buildings').listDocuments();
-  let n = 0;
-  const falliti = [];
-  for (const e of edifici) {
-    // Un condominio con un problema non toglie l'avviso agli altri.
-    try {
-      const voci = (await e.collection('deadlines').get()).docs.map((d) => d.data()).filter((s) => daRicordare(s, oggi))
-        .sort((a, b) => a.data.localeCompare(b.data));
-      if (!voci.length) continue;
-      const mappa = await condomini(e.id);
-      const chi = [...mappa.entries()].filter(([, m]) => m.isAdmin === true && !motivoEsclusione(m));
-      const edificio = await nomeEdificio(e.id);
-      const riga = (s) => `${unaRiga(s.titolo) || 'Scadenza'}: ${dataIt(s.data)} (${quandoScade(s, oggi)})`;
-      const oggetto = voci.length === 1 ? `Scadenza: ${unaRiga(voci[0].titolo, 90)}, ${quandoScade(voci[0], oggi)}` : `${voci.length} scadenze del condominio da controllare`;
-      const html = pagina(edificio, voci.length === 1 ? 'Scadenza da controllare' : 'Scadenze da controllare',
-        `<ul style="font-size:15px;line-height:1.55;margin:0 0 10px;padding-left:18px">${voci.map((s) => `<li>${escHtml(riga(s))}</li>`).join('')}</ul>`
-        + '<p style="font-size:14px;color:#636363;margin:0">Quando è fatta, premi "✓ Fatta" in Vita condominiale › Scadenze: i promemoria si fermano.</p>',
-        'Email automatica di Condominio Manager per gli amministratori del condominio: non rispondere a questo indirizzo. Per non riceverla togli la spunta "Avvisa gli amministratori per email" dalla scadenza.');
-      const testo = `${edificio}\n\n${voci.map((s) => '- ' + riga(s)).join('\n')}\n\nQuando è fatta, premi "Fatta" in Vita condominiale > Scadenze: i promemoria si fermano.\n\n${SITO}`;
-      const esito = await inviaSingole(e.id, `auto_scadenze_${oggi}`, {
-        oggetto, info: { tipo: 'scadenze' }, orario: false,
-        messaggi: chi.map(([id, m]) => ({ id, nome: m.nome || '', email: String(m.email).trim(), oggetto, html, testo })),
-      });
-      if (esito.inviati) n++;
-    } catch (err) { falliti.push(`${e.id}: ${err.message}`); }
-  }
-  if (falliti.length) throw new Error('Promemoria scadenze non riusciti: ' + falliti.join('; '));
-  return n;
+  return perOgniCondominio('scadenze', (e) => scadenzeDiUnCondominio(e, oggi));
+}
+
+async function scadenzeDiUnCondominio(e, oggi) {
+  const dovute = (await e.collection('deadlines').get()).docs.map((d) => ({ ...d.data(), id: d.id })).filter((s) => promemoriaDovuto(s, oggi));
+  if (!dovute.length) return 0;
+  const partiti = new Set((await e.collection('invii').where('tipo', '==', 'scadenze').get()).docs.map((d) => d.data())
+    .filter((v) => ['inviata', 'simulata', 'in parte', 'nessun destinatario'].includes(v.stato)).flatMap((v) => v.promemoria || []));
+  const voci = dovute.filter((s) => !partiti.has(segnoPromemoria(s, oggi))).sort((a, b) => a.data.localeCompare(b.data));
+  if (!voci.length) return 0;
+  const mappa = await condomini(e.id);
+  const chi = [...mappa.entries()].filter(([, m]) => m.isAdmin === true && !motivoEsclusione(m));
+  const edificio = await nomeEdificio(e.id);
+  const riga = (s) => `${unaRiga(s.titolo) || 'Scadenza'}: ${dataIt(s.data)} (${quandoScade(s, oggi)})`;
+  const oggetto = voci.length === 1 ? `Scadenza: ${unaRiga(voci[0].titolo, 90)}, ${quandoScade(voci[0], oggi)}` : `${voci.length} scadenze del condominio da controllare`;
+  const html = pagina(edificio, voci.length === 1 ? 'Scadenza da controllare' : 'Scadenze da controllare',
+    `<ul style="font-size:15px;line-height:1.55;margin:0 0 10px;padding-left:18px">${voci.map((s) => `<li>${escHtml(riga(s))}</li>`).join('')}</ul>`
+    + '<p style="font-size:14px;color:#636363;margin:0">Quando è fatta, premi "✓ Fatta" in Vita condominiale › Scadenze: i promemoria si fermano.</p>',
+    'Email automatica di Condominio Manager per gli amministratori del condominio: non rispondere a questo indirizzo. Per non riceverla togli la spunta "Avvisa gli amministratori per email" dalla scadenza.');
+  const testo = `${edificio}\n\n${voci.map((s) => '- ' + riga(s)).join('\n')}\n\nQuando è fatta, premi "Fatta" in Vita condominiale > Scadenze: i promemoria si fermano.\n\n${SITO}`;
+  const esito = await inviaSingole(e.id, `auto_scadenze_${oggi}`, {
+    oggetto, info: { tipo: 'scadenze', promemoria: voci.map((s) => segnoPromemoria(s, oggi)) }, orario: false, riprendi: true,
+    messaggi: chi.map(([id, m]) => ({ id, nome: m.nome || '', email: String(m.email).trim(), oggetto, html, testo })),
+  });
+  return esito.inviati ? 1 : 0;
 }
 
 // Rate e scadenze sono indipendenti: un errore nelle prime non ferma le seconde (e viceversa).
-exports.promemoriaRate = onSchedule({ schedule: '0 8 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', secrets: [GMAIL_APP_PASSWORD] }, async () => {
+// retryCount: se un condominio dà errore si riprova dopo qualche minuto; ciò che è già partito non riparte.
+exports.promemoriaRate = onSchedule({ schedule: '0 8 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 300, retryCount: 2, minBackoffSeconds: 300, secrets: [GMAIL_APP_PASSWORD] }, async () => {
   const errori = [];
   for (const invia of [inviaPromemoriaRate, inviaPromemoriaScadenze]) {
     try { await invia(); } catch (e) { errori.push(e); }
@@ -454,4 +496,4 @@ exports.promemoriaRate = onSchedule({ schedule: '0 8 * * *', timeZone: 'Europe/R
 // Per gli avvisi al Super Admin (controllo.js).
 exports.posta = { GMAIL_APP_PASSWORD, EMULATORE, spedisci, pagina, escHtml, unaRiga, emailValida, dataTraGiorni, ingressoFuturo, uscitaArrivata };
 
-exports._test = { inviaPromemoriaRate, inviaPromemoriaScadenze, daRicordare, inviaDaApp, motivoEsclusione, dataTraGiorni, ingressoFuturo, uscitaArrivata, contenuto, unaRiga };
+exports._test = { inviaPromemoriaRate, inviaPromemoriaScadenze, promemoriaDovuto, inviaSingole, inviaDaApp, motivoEsclusione, dataTraGiorni, ingressoFuturo, uscitaArrivata, contenuto, unaRiga };

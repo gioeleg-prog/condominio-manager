@@ -520,7 +520,9 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
       await assertFails(editor().doc('buildings/1/expenses/49').set(rec('u_editor', 49, { _createdBy: 'backfill', _createdAt: T0, _deleted: true })));
       await assertSucceeds(editor().doc('buildings/1/expenses/49').set(rec('u_editor', 49, { _createdBy: 'backfill', _createdAt: T0, _deleted: true, _deletedBy: 'u_editor' })));
       await assertFails(admin().doc('buildings/1/expenses/49').delete());
-      await assertSucceeds(superA().doc('buildings/1/expenses/49').delete());
+      await assertFails(superA().doc('buildings/1/expenses/49').delete()); // solo cancellazione logica, firmata
+      await assertFails(superA().doc('buildings/1/members/1').delete());
+      await assertFails(superA().doc('buildings/1').delete());
     });
     it('un adminEdificio non cambia sul proprio record disattivazione, cancellazione, uscita e ruolo (audit 2026-10-30)', async () => {
       const mio = { id: 60, edificioId: 1, uid: 'u_admin', isAdmin: true, canEdit: true, disabled: true, _createdBy: 'backfill', _createdAt: T0 };
@@ -690,8 +692,8 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
       await assertSucceeds(editor().doc('buildings/1/expenses/72').set({ titolo: 'Fusione', _updatedBy: 'u_editor', _updatedAt: now() }, { merge: true }));
       await assertSucceeds(editor().doc('buildings/1/expenses/72').set(rec('u_editor', 72, base)));
     });
-    it('il superAdmin può ancora scriverlo', async () => {
-      await assertSucceeds(superA().doc('buildings/1/expenses/73').set(rec('u_super', 73, { _restoredAt: T1 })));
+    it('nemmeno il superAdmin può scriverlo: salterebbe il registro modifiche', async () => {
+      await assertFails(superA().doc('buildings/1/expenses/73').set(rec('u_super', 73, { _restoredAt: T1 })));
     });
   });
 });
@@ -911,7 +913,7 @@ describe('Storage: solo allegati, tipi ristretti (QA-CONS-033)', () => {
     await assertFails(metti(admin(), 'buildings/1/allegati/unico.pdf'));
     await assertSucceeds(metti(admin(), 'buildings/1/documenti/unico.pdf'));
     await assertFails(metti(admin(), 'buildings/1/documenti/unico.pdf'));
-    await assertSucceeds(admin().ref('buildings/1/documenti/unico.pdf').updateMetadata({ customMetadata: { condiviso: 'si' } }));
+    await assertSucceeds(admin().ref('buildings/1/documenti/unico.pdf').updateMetadata({ customMetadata: { condiviso: 'no' } }));
   });
   it('l\'editor cancella solo gli allegati delle spese; i file di verbali e scadenze e quelli vecchi restano agli amministratori', async () => {
     await assertSucceeds(metti(editor(), 'buildings/1/allegati/fattura.pdf', 'si'));
@@ -1225,7 +1227,12 @@ describe('Storage: spazio Documenti, chiuso se il file non è segnato come condi
     const adm = as('adminEdificio');
     await assertSucceeds(put(adm, 'a.pdf', 'no'));
     await assertSucceeds(put(adm, 'b.pdf'));
-    await assertSucceeds(put(adm, 'c.pdf', 'si'));
+    // Il segno 'si' lo mette solo il server: dall'app è negato anche all'amministratore e al Super Admin.
+    for (const s of [adm, as('superAdmin', '')]) {
+      await assertFails(put(s, 'c.pdf', 'si'));
+      await assertFails(s.ref(P + 'a.pdf').updateMetadata({ customMetadata: { condiviso: 'si' } }));
+    }
+    await st.withSecurityRulesDisabled((c) => put(c.storage(), 'c.pdf', 'si'));
     for (const role of ['member', 'editor']) {
       await assertFails(as(role).ref(P + 'a.pdf').getMetadata());
       await assertFails(as(role).ref(P + 'b.pdf').getMetadata());
@@ -1246,7 +1253,7 @@ describe('Storage: spazio Documenti, chiuso se il file non è segnato come condi
     await assertFails(put(as('adminEdificio', '2'), 'd.pdf', 'no'));
     await assertFails(put(adm, 'd.html', 'no', { contentType: 'text/html' }));
     await assertFails(put(adm, 'sotto/d.pdf', 'no'));
-    await assertSucceeds(put(adm, 'd.pdf', 'si', {}, 10 * 1024 * 1024));
+    await assertSucceeds(put(adm, 'd.pdf', 'no', {}, 10 * 1024 * 1024));
     await assertFails(put(adm, 'e.pdf', 'no', {}, 10 * 1024 * 1024 + 1));
     for (const role of ['member', 'editor']) await assertFails(as(role).ref(P + 'd.pdf').delete());
     await assertSucceeds(adm.ref(P + 'd.pdf').delete());

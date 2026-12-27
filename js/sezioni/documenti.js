@@ -7,8 +7,8 @@
 //
 // Riservatezza (decisione del 2026-12-26): un documento nasce riservato agli amministratori. Le
 // firestore.rules negano la scheda agli altri; il file sta in buildings/{b}/documenti/ e si apre solo se
-// nei suoi metadati c'è condiviso = 'si' (storage.rules). Chi chiude, chiude prima il file e poi la
-// scheda; chi apre, prima la scheda e poi il file: se qualcosa si ferma a metà, il file resta chiuso.
+// nei suoi metadati c'è condiviso = 'si' (storage.rules). Il segno lo mette il server leggendo la scheda
+// (functions/documenti.js), pochi secondi dopo il salvataggio e di nuovo ogni notte.
 
 const DOC_CATEGORIE = { regolamento: '📘 Regolamento e millesimi', assicurazione: '🛡️ Assicurazione', contratti: '📄 Contratti', impianti: '✅ Impianti e certificati',
   lavori: '🛠️ Lavori', fiscale: '🏛️ Fiscale', altro: '📎 Altro' };
@@ -185,66 +185,28 @@ function renderModalDocumento(d) {
   </div>`;
 }
 
-// Segna i file come condivisi o riservati (metadati letti dalle storage.rules).
-async function segnaFileDocumento(files, condiviso) {
+// I file li apre e li chiude il server seguendo la scheda (functions/documenti.js). Qui si chiudono soltanto,
+// subito dopo aver reso riservata la scheda, per non aspettare i pochi secondi del server.
+async function chiudiFileDocumento(files) {
   const { storage, ref, updateMetadata } = window._fb;
   await Promise.all((files || []).filter(a => a?.storagePath).map(async a => {
-    try { await updateMetadata(ref(storage, a.storagePath), { customMetadata: { condiviso: condiviso ? 'si' : 'no' } }); }
-    catch (err) { if (condiviso || err.code !== 'storage/object-not-found') throw err; } // un file che non c'è è già chiuso
+    try { await updateMetadata(ref(storage, a.storagePath), { customMetadata: { condiviso: 'no' } }); }
+    catch (err) { if (err.code !== 'storage/object-not-found') console.warn('File del documento: lo chiude il server.', err.code || err.message); }
   }));
 }
 
-// Dopo il ripristino di un backup: ogni file torna aperto o chiuso come dice la sua scheda. Un file
-// che non c'è più non conta. Restituisce false se qualcuno non è stato allineato.
-async function allineaFileDocumenti(documenti) {
-  let ok = true;
-  for (const d of documenti || []) for (const a of d.allegati || []) {
-    try { await segnaFileDocumento([a], !docRiservato(d)); }
-    catch (err) { if (err.code !== 'storage/object-not-found') { ok = false; console.warn('File del documento non allineato:', err.code || err.message); } }
-  }
-  return ok;
-}
-
-// Dopo una chiusura non riuscita: i file si riaprono solo se sul server la scheda è ancora condivisa
-// (nel frattempo un altro amministratore può averla resa riservata). Nel dubbio restano chiusi.
-async function riapriSeCondiviso(doc) {
-  try {
-    const { getDoc } = window._fb;
-    const snap = await getDoc(recordRef('cm_documenti', doc));
-    const d = snap.exists() ? snap.data() : null;
-    if (d && d.riservato === false && !d._deleted) await segnaFileDocumento(d.allegati, true);
-  } catch (err) { console.warn('File del documento rimasti chiusi:', err.code || err.message); }
-}
-
-// Salva la scheda e allinea i file. `prima` è la scheda com'era (null se nuova). Restituisce true se è salvata.
+// Salva la scheda. `prima` è la scheda com'era (null se nuova). Restituisce true se è salvata.
 async function salvaDocumento(prima, doc) {
-  const chiudi = docRiservato(doc) && prima && !docRiservato(prima);
-  if (chiudi) {
-    try { await segnaFileDocumento(doc.allegati, false); }
-    catch (err) {
-      avvisa('⚠️ Non sono riuscito a chiudere i file: il documento è rimasto com\'era. Riprova. (' + (err.code || err.message || err) + ')');
-      await riapriSeCondiviso(prima);
-      return false;
-    }
-  }
   const documenti = prima ? state.documenti.map(x => x.id === prima.id ? doc : x) : [...state.documenti, doc];
   const esito = save('cm_documenti', documenti);
   setState({ documenti, modal: null, pendingFiles: [] });
   if (await esito === false) {
-    // La scheda è tornata com'era (fbSaveKeyNow): anche i file, e il file nuovo non collegato si cancella.
-    if (chiudi) await riapriSeCondiviso(prima);
+    // La scheda è tornata com'era (fbSaveKeyNow): il file nuovo, non collegato, si cancella.
     const noti = new Set((prima?.allegati || []).map(a => a.storagePath));
     await cancellaFileDocumento(doc.allegati.filter(a => !noti.has(a.storagePath)));
     return false;
   }
-  // Condiviso: si segnano tutti i file a ogni salvataggio, così un file rimasto chiuso si riapre.
-  if (!docRiservato(doc)) {
-    try { await segnaFileDocumento(doc.allegati, true); }
-    catch (err) {
-      reportClientError('Documento condiviso ma file ancora chiuso: ' + (err.code || err.message || err), err.stack);
-      avvisa('⚠️ Documento salvato, ma i condomini non riescono ancora ad aprire il file. Apri "✏️ Modifica" e salva di nuovo.');
-    }
-  }
+  if (docRiservato(doc) && prima && !docRiservato(prima)) await chiudiFileDocumento(doc.allegati);
   return true;
 }
 
@@ -257,10 +219,15 @@ async function cancellaFileDocumento(files) {
   }
 }
 
+// La scadenza aperta con lo stesso titolo del documento, se c'è.
+function scadenzaDelDocumento(doc) {
+  return scadenzeAperte().find(s => normalizzaRicerca(s.titolo).trim() === normalizzaRicerca(doc.titolo).trim());
+}
+
 // Dopo il salvataggio, con una fine validità nuova: propone la scadenza, che si salva solo dalla sua scheda.
 async function proponiScadenzaDocumento(prima, doc) {
   if (!doc.validoFino || doc.validoFino === prima?.validoFino || giorniAllaScadenza(doc.validoFino) < 0) return;
-  const stessa = scadenzeAperte().find(s => normalizzaRicerca(s.titolo).trim() === normalizzaRicerca(doc.titolo).trim());
+  const stessa = scadenzaDelDocumento(doc);
   if (stessa?.data === doc.validoFino) return;
   const riservato = docRiservato(doc);
   const testo = (stessa ? `In Scadenze c'è già "${stessa.titolo}", del ${dataItaliana(stessa.data)}. Vuoi aprirla e portarla al ${dataItaliana(doc.validoFino)}?`
@@ -308,6 +275,10 @@ function bindAzioniDocumenti() {
     setState({ documenti });
     if (await esito === false) return; // la scheda è tornata: i suoi file restano
     await cancellaFileDocumento(d.allegati);
+    // La scadenza resterebbe a ricordare un documento che non c'è più (decisione del 2026-12-27: si chiede).
+    const s = scadenzaDelDocumento(d);
+    if (s && await chiedi(`In Scadenze c'è ancora "${s.titolo}", del ${dataItaliana(s.data)}. Vuoi eliminare anche quella, con il suo storico e gli eventuali allegati?`,
+      { titolo: 'Eliminare anche la scadenza?', conferma: 'Elimina la scadenza', annulla: 'No, tienila' })) await eliminaScadenza(s);
   }; });
 }
 

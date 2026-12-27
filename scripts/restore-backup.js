@@ -9,6 +9,8 @@
 // Il file si scarica dalla console Firebase → Storage → backups/ (.json), oppure dal
 // Google Drive di notifichecondominio@ → cartella "Backup Condominio" (.json.gz).
 // Sovrascrive i documenti presenti nel backup; non cancella quelli assenti.
+// I file della pagina Documenti tornano aperti o chiusi come dice la scheda ripristinata: lo fanno le Cloud
+// Functions pubblicate (functions/documenti.js) subito dopo la scrittura, e di nuovo ogni notte.
 const fs = require('fs');
 const zlib = require('zlib');
 const path = require('path');

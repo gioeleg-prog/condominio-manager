@@ -16,11 +16,13 @@ let _reg = regVuoto('');
 function regChiave() { return (state.user?.uid || '') + '|' + state.edificioAttivo; }
 
 const REG_COSA = { expenses: 'la spesa', payments: 'il versamento', suppliers: 'il fornitore', members: 'il condomino', contatti: 'i contatti di',
-  notices: "l'avviso", minutes: 'il verbale', works: 'il lavoro', resolutions: 'la delibera', deadlines: 'la scadenza', documents: 'il documento', impostazioni: 'le impostazioni' };
+  notices: "l'avviso", minutes: 'il verbale', works: 'il lavoro', resolutions: 'la delibera', deadlines: 'la scadenza', documents: 'il documento', impostazioni: 'le impostazioni', buildings: 'la scheda del condominio' };
+// Configurazione di tutto il servizio: la vede solo il Super Admin, in "Stato del servizio".
+const REG_CONFIG = { cm_categorie: 'Categorie di spesa', cm_config: 'Accesso del Super Admin', cm_branding: 'Nome del servizio', cm_privacy: 'Bozza dell\'informativa' };
 const REG_AZIONE = { 'record.created': 'ha aggiunto', 'record.updated': 'ha modificato', 'record.deleted': 'ha cancellato',
   'record.restored': 'ha ripristinato', 'record.purged': 'ha eliminato definitivamente' };
 const REG_TIPI = [['expenses', 'Spese'], ['payments', 'Versamenti'], ['suppliers', 'Fornitori'], ['members', 'Condomini e contatti'],
-  ['ruoli', 'Ruoli e permessi'], ['notices', 'Avvisi'], ['minutes', 'Verbali'], ['works', 'Lavori'], ['resolutions', 'Delibere'], ['deadlines', 'Scadenze'], ['documents', 'Documenti'], ['impostazioni', 'Impostazioni']];
+  ['ruoli', 'Ruoli e permessi'], ['notices', 'Avvisi'], ['minutes', 'Verbali'], ['works', 'Lavori'], ['resolutions', 'Delibere'], ['deadlines', 'Scadenze'], ['documents', 'Documenti'], ['impostazioni', 'Impostazioni'], ['buildings', 'Scheda del condominio']];
 const REG_IMPOSTAZIONI = { email: 'Email ai condomini', whatsapp: 'WhatsApp', millesimi: 'Tabelle millesimali', affitti: 'Appartamenti in affitto' };
 
 const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSintetica: 'Descrizione', categoria: 'Categoria', tipoSpesa: 'Tipo di spesa', tipo: 'Tipo',
@@ -32,7 +34,10 @@ const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSin
   responsabile: 'Responsabile', note: 'Note', dataApprovazione: 'Data di approvazione', budgetPrevisto: 'Budget previsto', budgetEffettivo: 'Budget effettivo',
   indirizzo: 'Indirizzo', riferimento: 'Referente', riferimentoTel: 'Telefono del referente',
   ripetiMesi: 'Si ripete ogni (mesi)', promemoria: 'Avvisa per email', chiusa: 'Conclusa', storicoAggiornamenti: 'Ultima nota',
-  validoFino: 'Valido fino al', riservato: 'Solo amministratori' };
+  validoFino: 'Valido fino al', riservato: 'Solo amministratori',
+  emoji: 'Icona', colore: 'Colore', tabelle: 'Tabelle', categorie: 'Categorie', attivo: 'Attivo', dal: 'In vigore dal', appartamenti: 'Appartamenti', voci: 'Voci', manuali: 'Voci aggiunte a mano', nota: 'Nota',
+  promemoriaAuto: 'Promemoria automatici', giorniPreavviso: 'Giorni di preavviso', modelli: 'Testi', firma: 'Firma', eventiSpenti: 'Messaggi spenti', annoBase: 'Anno di partenza', aumento: 'Aumento (%)',
+  label: 'Nome', valore: 'Contenuto', superAdminEmail: 'Email del Super Admin', superAdminSoloGoogle: 'Solo accesso Google', richiediEmailVerificata: 'Email da confermare' };
 const REG_EURO = ['preventivo', 'consuntivo', 'importo', 'budgetPrevisto', 'budgetEffettivo'];
 // Campi tecnici, senza significato per chi legge.
 const REG_NASCOSTI = ['id', 'edificioId', 'color', 'emailLower', 'uid', 'superAdmin', 'ricGruppoId', 'pianoRataN', 'aggiornatoDa', 'aggiornatoIl'];
@@ -63,12 +68,20 @@ function regChi(uid) {
   return 'Utente non più in elenco (' + String(uid).slice(0, 6) + '…)';
 }
 
+// Chi ha fatto questa voce. gestore: lo segna il server quando l'autore è il Super Admin, che non è fra i condomini.
+function regAutore(e) {
+  if (e.gestore) return 'Gestore del servizio';
+  const uid = regAutoreUid(e);
+  return !uid && e.type === 'record.purged' ? 'Fuori dall\'app (intervento tecnico)' : regChi(uid);
+}
+
 function regRuolo(r) { return OPS_RUOLO[r] || r || 'nessun accesso'; }
 
 // Di chi o di cosa parla la voce, dopo l'azione: «Pulizia scale», "di Anna", …
 function regCosa(e) {
   if (e.collection === 'contatti') return 'i contatti di ' + regPersona(e.recordId);
   if (e.collection === 'impostazioni') return 'le impostazioni «' + (REG_IMPOSTAZIONI[e.recordId] || String(e.recordId).replace(/^preventivo(\d{4})$/, 'Bozza del preventivo $1')) + '»';
+  if (e.collection === 'appdata') return 'la configurazione «' + (REG_CONFIG[e.recordId] || e.recordId) + '»';
   const base = REG_COSA[e.collection] || 'un dato';
   const titolo = e.titolo ? ' «' + regTesto(e.titolo) + '»' : '';
   if (e.collection !== 'payments') return base + titolo;
@@ -119,13 +132,48 @@ function regQuote(v) {
   return righe.length ? righe : [{ campo: 'Quote', testo: 'nessuna percentuale cambiata' }];
 }
 
+// Due testi lunghi che cominciano uguali: si mostrano da poco prima del punto in cui cambiano,
+// altrimenti tagliati a 160 caratteri risultavano identici.
+function regTestiLunghi(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || Math.max(a.length, b.length) <= 160) return [a, b];
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const da = i > 100 ? i - 40 : 0;
+  return da ? ['…' + a.slice(da), '…' + b.slice(da)] : [a, b];
+}
+
+// Valori composti (tabelle millesimali, categorie, testi dei messaggi): una riga per ogni punto che cambia.
+const REG_ELENCHI = ['split', 'allegati', 'storicoAggiornamenti'];
+const regOggetto = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const regConId = v => Array.isArray(v) && v.every(x => regOggetto(x) && x.id != null);
+function regParti(nome, campo, da, a) {
+  const vuoto = v => v === null || v === undefined;
+  const mappa = v => vuoto(v) ? {} : Array.isArray(v) ? Object.fromEntries(v.map(x => [x.id, x])) : v;
+  const composto = (test) => (test(da) || test(a)) && (vuoto(da) || test(da)) && (vuoto(a) || test(a));
+  const elenco = composto(v => regConId(v) && v.length > 0) || (regConId(da) && regConId(a));
+  if (!REG_ELENCHI.includes(campo) && (elenco || composto(regOggetto))) {
+    const x = mappa(da), y = mappa(a);
+    return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter(k => k !== 'id' && stableStringify(x[k]) !== stableStringify(y[k])).flatMap(k => {
+      const voce = y[k] || x[k];
+      const titolo = elenco ? String(voce.nome || voce.label || voce.titolo || k) : k === 'valori' ? '' : (REG_CAMPI[k] || k);
+      const via = [nome, titolo].filter(Boolean).join(' › ');
+      if (elenco && !(k in x)) return [{ campo: via, testo: 'aggiunta' }];
+      if (elenco && !(k in y)) return [{ campo: via, testo: 'tolta' }];
+      return regParti(via, k, x[k], y[k]);
+    });
+  }
+  const [p, q] = regTestiLunghi(da, a);
+  return [{ campo: nome, da: regValore(campo, p), a: regValore(campo, q) }];
+}
+
 // Righe di dettaglio: { campo, da, a } oppure { campo, testo }.
 function regDettagli(e) {
   const righe = [];
   for (const [k, v] of Object.entries(e.changes || {})) {
     if (REG_NASCOSTI.includes(k) || !v || typeof v !== 'object') continue;
     if (k === 'split') { righe.push(...regQuote(v)); continue; }
-    righe.push({ campo: REG_CAMPI[k] || k, da: regValore(k, v.from), a: regValore(k, v.to) });
+    // parziale: il server ha conservato solo la parte cambiata di un valore lungo.
+    righe.push(...regParti((REG_CAMPI[k] || k) + (v.parziale && Array.isArray(v.to) && REG_ELENCHI.includes(k) ? ' (solo ciò che cambia)' : ''), k, v.from, v.to));
   }
   if (e.type === 'record.updated' && !righe.length) righe.push({ campo: 'Dettagli tecnici', testo: 'nessun dato visibile cambiato' });
   // Aggiunte e cancellazioni non hanno un "prima e dopo": si mostrano importi e data.
@@ -200,7 +248,7 @@ function renderRegistro() {
   const inVista = trovate.slice(0, r.mostrate);
   const autori = new Map();
   getCondominiEdificio().forEach(c => { if (c.uid) autori.set(c.uid, regChi(c.uid)); });
-  r.voci.forEach(e => { const u = regAutoreUid(e); if (u) autori.set(u, regChi(u)); });
+  r.voci.forEach(e => { const u = regAutoreUid(e); if (u) autori.set(u, regAutore(e)); });
   if (r.chi && !autori.has(r.chi)) autori.set(r.chi, regChi(r.chi));
   const opz = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`;
   const conFiltri = r.tipo || r.chi || r.dal || r.al;
@@ -223,7 +271,7 @@ function renderRegistro() {
     ${iniziale ? '<div class="empty" role="status"><p>Caricamento…</p></div>' : ''}
     ${inVista.length ? `<ul class="card reg-lista" aria-label="Modifiche, dalla più recente">${inVista.map(e => `
       <li><div class="reg-quando">${esc(opsWhen(e.at))}</div>
-        <div class="reg-testo"><div><strong>${esc(regChi(regAutoreUid(e)))}</strong> ${esc(regFrase(e))}</div>${registroDettagliHtml(e)}</div></li>`).join('')}</ul>` : ''}
+        <div class="reg-testo"><div><strong>${esc(regAutore(e))}</strong> ${esc(regFrase(e))}</div>${registroDettagliHtml(e)}</div></li>`).join('')}</ul>` : ''}
     ${!inVista.length && !iniziale && !r.errore && r.finito ? `<div class="empty"><p>${conFiltri ? 'Nessuna modifica con questi filtri.' : 'Nessuna modifica registrata.'}</p></div>` : ''}
     ${!iniziale && !r.errore && !altre && !r.finito && !r.carico ? `<p class="hint">Cercato fino al ${esc(opsWhen(r.voci[r.voci.length - 1]?.at))}: ci sono voci più vecchie.</p>` : ''}
     ${altre || (!r.finito && !iniziale) || r.errore ? `<button class="btn btn-secondary" id="reg-altre" ${r.carico ? 'disabled' : ''}>${r.carico ? 'Caricamento…' : r.errore ? 'Riprova' : altre ? 'Mostra altre' : 'Cerca più indietro'}</button>` : ''}

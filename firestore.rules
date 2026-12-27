@@ -192,10 +192,9 @@ function validRecord(b, docId) {
             || (resource != null && d.get('_deletedBy', null) == resource.data.get('_deletedBy', null)))
     // _restoredAt lo scrive solo il ripristino da backup (functions/backup.js,
     // Admin SDK) e fa saltare il registro modifiche a auditTrail: il client
-    // può solo conservarlo o toglierlo, mai impostarlo o cambiarlo.
+    // può solo conservarlo o toglierlo, mai impostarlo o cambiarlo, nemmeno il superAdmin.
     && (d.get('_restoredAt', null) == null
-          || (resource != null && d.get('_restoredAt', null) == resource.data.get('_restoredAt', null))
-          || isSuperAdmin())
+          || (resource != null && d.get('_restoredAt', null) == resource.data.get('_restoredAt', null)))
     // allegati: controllati solo se cambiano (ogni elemento costa espressioni)
     && (resource == null ? validAllegati(d.get('allegati', null))
           : (d.get('allegati', null) == resource.data.get('allegati', null)
@@ -317,13 +316,14 @@ service cloud.firestore {
     // - rispettare la forma minima dei campi (elenchi e testi: la pagina li riporta
     //   alla stessa forma in RECORD_SCHEMA, js/core/dati.js).
     // Le cancellazioni sono logiche (_deleted: true, con _deletedBy): così
-    // l'audit sa chi ha cancellato cosa e il record è recuperabile. La
-    // cancellazione fisica resta al superAdmin.
+    // l'audit sa chi ha cancellato cosa e il record è recuperabile.
     match /buildings/{buildingId} {
       // Mai in list per i non-superAdmin: il client deve sempre fare getDoc
       // sul proprio edificio, mai getDocs(collection(...)), tranne il superAdmin.
       allow read: if inBuilding(buildingId);
-      allow write: if isSuperAdmin();
+      // Niente cancellazione fisica dall'app, qui e nelle collezioni sotto (audit 2026-12-27): non porta la firma
+      // di chi la fa. Si cancella in modo logico; quella fisica resta alla console e agli script.
+      allow create, update: if isSuperAdmin();
 
       // Condomini: solo adminEdificio/superAdmin. Un adminEdificio non può
       // impostare il flag superAdmin né cambiare l'account collegato (uid):
@@ -353,7 +353,7 @@ service cloud.firestore {
                   && request.resource.data.get('dataUscita', null) == resource.data.get('dataUscita', null)
                   && request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false)
                   && request.resource.data.get('canEdit', false) == resource.data.get('canEdit', false)));
-        allow delete: if isSuperAdmin();
+        allow delete: if false;
       }
 
       // Contatti dei condomini (email, telefono), stesso id del condomino: li
@@ -371,7 +371,7 @@ service cloud.firestore {
                  && request.resource.data.get('emailLower', null) == request.resource.data.email.lower()))
           && (request.resource.data.get('telefono', null) == null
               || (request.resource.data.telefono is string && request.resource.data.telefono.size() <= 40));
-        allow delete: if isSuperAdmin();
+        allow delete: if false;
       }
 
       // Storico delle email (functions/notifiche.js): lo scrive solo il server,
@@ -467,7 +467,7 @@ service cloud.firestore {
           && request.resource.data.categoria in ['regolamento', 'assicurazione', 'contratti', 'impianti', 'lavori', 'fiscale', 'altro']
           && dataOk(request.resource.data, 'validoFino')
           && request.resource.data.allegati[0].storagePath.matches('buildings/' + buildingId + '/documenti/[^/]+');
-        allow delete: if isSuperAdmin();
+        allow delete: if false;
       }
 
       // Dati finanziari: anche 'editor' nel proprio edificio.
@@ -480,8 +480,7 @@ service cloud.firestore {
              (coll in ['expenses', 'payments', 'suppliers'] && canEdit(buildingId))
           || (coll in ['notices', 'minutes', 'works', 'resolutions', 'deadlines'] && canAdmin(buildingId)))
           && validRecord(buildingId, docId);
-        allow delete: if isSuperAdmin()
-          && coll in ['expenses', 'payments', 'suppliers', 'notices', 'minutes', 'works', 'resolutions', 'deadlines'];
+        allow delete: if false;
       }
     }
 

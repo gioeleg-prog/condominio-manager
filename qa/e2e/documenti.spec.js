@@ -76,7 +76,7 @@ test('Documenti: nasce riservato, si mostra a tutti, si aggiorna e torna riserva
   const tutti = await percorsi();
   expect(tutti).toHaveLength(2);
   const [condomino] = altri;
-  for (const p of tutti) await expect.poll(() => prova(condomino, p)).toBe('aperto');
+  for (const p of tutti) await expect.poll(() => prova(condomino, p), { timeout: 15_000 }).toBe('aperto'); // lo apre il server
   await condomino.reload();
   await vaiA(condomino, 'documenti');
   const vista = condomino.locator('[data-documento]', { hasText: titolo });
@@ -89,6 +89,8 @@ test('Documenti: nasce riservato, si mostra a tutti, si aggiorna e torna riserva
   await page.locator('#btn-save-documento').click();
   await expect(scheda).toContainText('Solo amministratori');
   await fermo(page);
+  for (const p of tutti) await expect.poll(() => prova(condomino, p), { timeout: 15_000 }).toBe('storage/unauthorized');
+  await page.waitForTimeout(3000); // il server ha finito: resta chiuso
   for (const p of tutti) expect(await prova(condomino, p)).toBe('storage/unauthorized');
 
   // Ricerca, poi eliminazione della scheda e dei file.
