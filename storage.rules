@@ -11,10 +11,12 @@ rules_version = '2';
 //  'member' di sola lettura, poteva caricare e CANCELLARE qualunque
 //  allegato (compresi i PDF dei verbali), di qualunque tipo. Ora:
 //  - lettura: chi appartiene all'edificio (invariato);
-//  - scrittura/cancellazione: superAdmin, adminEdificio ed editor del
-//    proprio edificio (editor serve per gli allegati delle spese; gli
-//    allegati di verbali/delibere condividono lo stesso percorso, e
-//    l'interfaccia li mostra solo agli amministratori);
+//  - scrittura: superAdmin, adminEdificio ed editor del proprio edificio;
+//    un file già caricato non si sostituisce mai (audit 2026-12-26);
+//  - cancellazione: gli amministratori; l'editor solo gli allegati delle
+//    spese, riconosciuti dal segno contabile = 'si' che l'app mette al
+//    caricamento (verbali e scadenze stanno nello stesso spazio ma non ce
+//    l'hanno, e nemmeno i file caricati prima: restano agli amministratori);
 //  - solo tipi di file attesi: immagini (non SVG, che può contenere
 //    script), PDF, documenti Office/OpenDocument, testo semplice/CSV, e
 //    application/octet-stream (tipo sconosciuto, es. fatture .p7m —
@@ -55,11 +57,14 @@ service firebase.storage {
     // (le allinea un test di qa/unit.spec.js).
     match /buildings/{buildingId}/allegati/{fileName} {
       allow read: if inBuilding(buildingId);
-      allow create, update: if canWrite(buildingId) &&
+      // resource == null: caricare di nuovo lo stesso percorso è ancora "create". Niente "update": il segno
+      // non si aggiunge dopo, altrimenti l'editor lo metterebbe sul file di un verbale per cancellarlo.
+      allow create: if canWrite(buildingId) && resource == null &&
         fileName.size() <= 300 &&
         request.resource.size < 5 * 1024 * 1024 &&
         allowedType();
-      allow delete: if canWrite(buildingId);
+      allow delete: if isAdmin(buildingId) ||
+        (canWrite(buildingId) && resource.metadata.contabile == 'si');
     }
     // Archivio Documenti (js/sezioni/documenti.js): spazio separato, fino a 10 MB, scritto solo dagli
     // amministratori. Il resto del condominio apre un file solo se è segnato come condiviso nei suoi
@@ -70,8 +75,12 @@ service firebase.storage {
       allow get: if isAdmin(buildingId) ||
         (inBuilding(buildingId) && resource.metadata.condiviso == 'si');
       allow list: if isAdmin(buildingId);
-      allow create, update: if isAdmin(buildingId) &&
+      allow create: if isAdmin(buildingId) && resource == null &&
         fileName.size() <= 300 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        allowedType();
+      // Solo i metadati (il segno condiviso): il contenuto di un file già caricato non si sostituisce.
+      allow update: if isAdmin(buildingId) &&
         request.resource.size <= 10 * 1024 * 1024 &&
         allowedType();
       allow delete: if isAdmin(buildingId);

@@ -166,6 +166,43 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       await u.user.getIdToken(true);
       assert.deepStrictEqual([(await u.user.getIdTokenResult()).claims.role, (await u.user.getIdTokenResult()).claims.buildingId], ['member', '1']);
     });
+    // Audit 2026-12-26: chi ha perso l'accesso non rientra con una scheda preparata da sé.
+    const scheda = async (id, membro, contatto = {}, email = 'admin1@qa.test') => {
+      const t = new Date(), firma = (u) => ({ _createdAt: t, _createdBy: u, _updatedAt: t, _updatedBy: u, _deleted: false });
+      await admin.doc(`buildings/1/members/${id}`).set({ id, nome: 'Seconda scheda', appartamento: 'Int. 9', edificioId: 1, isAdmin: true, canEdit: true, superAdmin: false, ...firma('u-super'), ...membro });
+      await admin.doc(`buildings/1/contatti/${id}`).set({ id, edificioId: 1, email, emailLower: email, ...firma('u-super'), ...contatto });
+    };
+    const senzaRuolo = async () => assert.ok(await waitFor(async () => !(await claimsOf('u-admin1')).role, 30000), 'permessi non tolti');
+    it('FT-AUTH-15 amministratore disattivato: non rientra con una scheda creata o modificata da sé; con una fatta da altri sì', async () => {
+      await scheda(120, { _createdBy: 'u-admin1' });
+      await scheda(121, { _updatedBy: 'u-admin1' });
+      await scheda(122, {}, { _updatedBy: 'u-admin1' });
+      await admin.doc('buildings/1/members/101').update({ disabled: true, _updatedBy: 'u-super', _updatedAt: new Date() });
+      await senzaRuolo();
+      const r = await (await as('admin1@qa.test')).call('whoami');
+      assert.ok(r.ok && r.data.profile.disabled === true, r.message || 'rientrato con ' + r.data?.profile?.id);
+      assert.ok(!(await claimsOf('u-admin1')).role, 'ruolo riassegnato');
+      for (const id of [120, 121, 122]) assert.ok(!(await admin.doc(`buildings/1/members/${id}`).get()).data().uid, 'collegata la scheda ' + id);
+      await scheda(123, { isAdmin: false, canEdit: false });
+      const s = await (await as('admin1@qa.test')).call('whoami');
+      assert.ok(s.ok && !s.data.profile.disabled, s.message);
+      assert.strictEqual(s.data.profile.id, 123);
+      assert.strictEqual((await claimsOf('u-admin1')).role, 'member');
+    });
+    it('FT-AUTH-16 scheda eliminata: la seconda scheda creata da sé non fa rientrare', async () => {
+      await scheda(120, { _createdBy: 'u-admin1' });
+      await admin.doc('buildings/1/members/101').update({ _deleted: true, _deletedBy: 'u-super', _updatedBy: 'u-super', _updatedAt: new Date() });
+      await senzaRuolo();
+      assert.strictEqual((await (await as('admin1@qa.test')).call('whoami')).code, 'functions/not-found');
+      assert.ok(!(await claimsOf('u-admin1')).role);
+    });
+    it('FT-AUTH-17 stessa email con un account nuovo: la scheda preparata dal vecchio account non vale', async () => {
+      await scheda(130, { isAdmin: false, canEdit: false, disabled: true, uid: 'u-vecchio' }, {}, 'stranger@qa.test');
+      await scheda(131, { _createdBy: 'u-vecchio' }, {}, 'stranger@qa.test');
+      const r = await (await as('stranger@qa.test')).call('whoami');
+      assert.ok(!r.ok || r.data.profile.disabled, 'entrato con ' + r.data?.profile?.id);
+      assert.ok(!(await claimsOf('u-stranger')).role);
+    });
     it('FT-AUTH-14 verificaEmail: avvisa l\'amministratore se l\'email è già in un altro condominio, senza dire quale', async () => {
       const a = await as('admin1@qa.test');
       const altro = await a.call('verificaEmail', { buildingId: '1', email: 'Member2@QA.test' });
@@ -323,6 +360,18 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       assert.deepStrictEqual(byType['record.updated'].changes.consuntivo, { from: '100', to: '120' });
       assert.strictEqual(byType['record.deleted'].actorUid, 'u-editor1');
       assert.strictEqual(byType['record.updated'].collection, 'expenses');
+    });
+    it('AUD-08 impostazioni: la voce dice chi le ha salvate, senza i campi tecnici; un salvataggio senza cambi non fa voci', async () => {
+      const a = await as('admin1@qa.test');
+      const ref = fs.doc(a.db, 'buildings/1/impostazioni/email');
+      const salva = (g) => fs.setDoc(ref, { promemoriaAuto: true, giorniPreavviso: g, aggiornatoDa: a.uid, aggiornatoIl: fs.serverTimestamp() });
+      await salva(3); await salva(3); await salva(5);
+      const evs = await waitFor(async () => { const l = (await auditOf('email')); return l.some((e) => e.changes?.giorniPreavviso?.to === 5) && l.some((e) => e.type === 'record.created') ? l : null; }, 60000);
+      assert.ok(evs, 'eventi non registrati');
+      assert.ok(evs.every((e) => e.actorUid === a.uid), 'autore mancante');
+      const mod = evs.filter((e) => e.type === 'record.updated');
+      assert.strictEqual(mod.length, 1);
+      assert.deepStrictEqual(Object.keys(mod[0].changes), ['giorniPreavviso']);
     });
     it('AUD-04 le delibere compaiono nel registro con la loro descrizione sintetica', async () => {
       const a = await as('admin1@qa.test');

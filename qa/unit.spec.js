@@ -35,7 +35,7 @@ describe('UNIT — utilità di formato e sicurezza', () => {
       // dataset decodifica le entità: il JSON torna quello originale
       const attr = html.match(/data-view-allegato='([^']*)'/)[1];
       const decoded = attr.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-      assert.deepStrictEqual(JSON.parse(decoded), { id });
+      assert.strictEqual(JSON.parse(decoded).id, id);
     }
   });
   // Audit 2026-10-19
@@ -277,7 +277,7 @@ describe('UNIT — percorsi di clic', () => {
     app._fb = { storage: {}, ref: (_s, p) => p, deleteObject: async (p) => { cancellati.push(p); } };
     const verbale = { id: 5, allegati: [{ id: 9, nome: 'a.pdf', mime: 'application/pdf', storagePath: 'x/a.pdf' }] };
     app.__set('state', { ...app.__get('state'), verbali: [verbale], modal: null });
-    const btn = { dataset: { delAllegato: '{"id":9}' } };
+    const btn = { dataset: { delAllegato: '{"id":9,"k":"verbali","r":5}' } };
     app.document.querySelectorAll = (sel) => (sel === '[data-del-allegato]' ? [btn] : []);
     for (const esito of [false, true]) {
       app.save = () => Promise.resolve(esito);
@@ -334,7 +334,7 @@ describe('UNIT — graffetta allegati accanto al titolo (renderAllegatiClip)', (
   });
   it('usa lo stesso data-view-allegato della colonna e fa l\'escape del nome del file', () => {
     const h = app.renderAllegatiClip({ allegati: [{ id: 7, nome: '"><img src=x onerror=alert(1)>\'.pdf' }] });
-    assert.ok(h.includes(`data-view-allegato='{&quot;id&quot;:7}'`));
+    assert.ok(h.includes(`data-view-allegato='{&quot;id&quot;:7,&quot;k&quot;:&quot;spese&quot;`));
     assert.ok(!h.includes('<img'), 'nome del file non escapato');
   });
 });
@@ -2118,6 +2118,78 @@ describe('UNIT — errori di fine anno: delibera, incassi e preventivo', () => {
   });
 });
 
+// Controllo del 2026-12-26, gruppo 1: file, registro delle impostazioni, schede con la stessa email.
+describe('UNIT — sicurezza: file, registro e schede doppie', () => {
+  const file = (n, p) => ({ id: 9, nome: n, mime: 'application/pdf', size: 1, storagePath: 'buildings/1/' + p });
+  const mkFile = () => {
+    const app = loadApp(), r = { cancellati: [], salvati: [], avvisi: [] };
+    const spesa = { id: 1, titolo: 'Luce', allegati: [file('fattura.pdf', 'allegati/9_fattura.pdf')] }, doc = { id: 2, titolo: 'Polizza', allegati: [file('nuova.pdf', 'documenti/8'), file('vecchia.pdf', 'documenti/9')].map((f, i) => ({ ...f, id: 8 + i })) };
+    app._fb = { storage: {}, ref: (_s, p) => p, deleteObject: async (p) => { if (r.errore) throw r.errore; r.cancellati.push(p); } };
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1, user: { id: 5, canEdit: true }, spese: [spesa], documenti: [doc], verbali: [], modal: null });
+    app.chiedi = async () => true; app.avvisa = (t) => r.avvisi.push(t);
+    app.save = (k, v) => { r.salvati.push([k, v]); return Promise.resolve(true); }; app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
+    r.premi = async (tipo, html, n = 0) => {
+      const attr = 'data-' + tipo + '-allegato', val = [...html.matchAll(new RegExp(attr + "='([^']*)'", 'g'))][n][1].replace(/&quot;/g, '"');
+      const btn = { dataset: { [tipo + 'Allegato']: val }, closest: () => null };
+      app.document.querySelectorAll = (s) => (s === '[' + attr + ']' ? [btn] : []);
+      app.bindAllegatiInTable([{ records: [spesa], stateKey: 'spese', appdataKey: 'cm_spese' }, { records: [doc], stateKey: 'documenti', appdataKey: 'cm_documenti' }]);
+      await btn.onclick(); await new Promise((ok) => setTimeout(ok, 0));
+    };
+    return { app, r, spesa, doc };
+  };
+  it('due file con lo stesso numero: cestino e occhio agiscono sulla scheda del pulsante, non sulla spesa', async () => {
+    const { app, r, spesa, doc } = mkFile();
+    app.fetchAllegatoBlobUrl = async (f) => 'blob:' + f.storagePath;
+    const html = app.renderDocumentoCard(doc, true);
+    await r.premi('view', html, 1);
+    assert.strictEqual(app.__get('state').viewer.blobUrl, 'blob:buildings/1/documenti/9');
+    await r.premi('view', app.renderAllegatiClip(spesa));
+    assert.strictEqual(app.__get('state').viewer.blobUrl, 'blob:buildings/1/allegati/9_fattura.pdf');
+    await r.premi('del', html);
+    assert.deepStrictEqual(r.cancellati, ['buildings/1/documenti/9']);
+    assert.deepStrictEqual(r.salvati.map((x) => x[0]), ['cm_documenti']);
+    assert.strictEqual(app.__get('state').spese[0].allegati.length, 1);
+  });
+  it('editor: se il file resta protetto l\'allegato si toglie lo stesso, con una spiegazione', async () => {
+    const { app, r, spesa } = mkFile();
+    r.errore = Object.assign(new Error('no'), { code: 'storage/unauthorized' });
+    let segnalati = 0; app.reportClientError = () => { segnalati++; };
+    await r.premi('del', app.renderAllegatoItem(spesa.allegati[0], false, true, { k: 'spese', r: 1 }));
+    assert.strictEqual(app.__get('state').spese[0].allegati.length, 0);
+    assert.match(r.avvisi[0], /resta conservato/); assert.strictEqual(segnalati, 0);
+  });
+  it('caricamento: solo gli allegati delle spese hanno il segno che ne permette la cancellazione a chi ha "Modifica"', async () => {
+    for (const [tipo, atteso] of [['spesa', { contabile: 'si' }], ['verbale', undefined], ['scadenza', undefined], ['documento', { condiviso: 'no' }]]) {
+      const { app } = mkFile(); let meta;
+      app._fb.uploadBytes = async (_r, _f, m) => { meta = m; };
+      app.__set('state', { ...app.__get('state'), pendingFiles: [], modal: { type: tipo, data: null } });
+      app.document.getElementById = () => null;
+      await app.handleFilesDrop([{ name: 'a.pdf', size: 10, type: 'application/pdf' }]);
+      assert.strictEqual(JSON.stringify(meta.customMetadata), JSON.stringify(atteso), tipo);
+    }
+  });
+  it('registro: l\'autore delle impostazioni si legge anche nelle voci vecchie, senza righe tecniche', () => {
+    const app = loadApp();
+    app.__set('state', { ...app.__get('state'), condomini: [{ id: 1, uid: 'u1', nome: 'Anna' }] });
+    const e = { type: 'record.updated', collection: 'impostazioni', recordId: 'email', actorUid: null, changes: { aggiornatoDa: { from: 'u0', to: 'u1' }, aggiornatoIl: { from: 1, to: 2 }, giorniPreavviso: { from: 3, to: 5 } } };
+    assert.strictEqual(app.regChi(app.regAutoreUid(e)), 'Anna');
+    assert.ok(app.regCorrisponde(e, 'impostazioni', 'u1'));
+    assert.strictEqual(app.regDettagli(e).length, 1);
+    assert.strictEqual(app.regAutoreUid({ ...e, collection: 'expenses' }), null, 'solo per le impostazioni');
+  });
+  it('schede con la stessa email: avviso al salvataggio e dopo l\'archiviazione; altro condominio, archiviati e sé stessi non contano', async () => {
+    const app = loadApp(), avvisi = [], domande = [];
+    const c = (id, x) => ({ id, nome: 'N' + id, appartamento: 'Int. ' + id, email: 'a@qa.test', edificioId: 1, ...x });
+    app.avvisa = (t) => avvisi.push(t); app.chiedi = async (t) => { domande.push(t); return false; }; app._fb = undefined;
+    app.__set('state', { ...app.__get('state'), condomini: [c(1), c(2, { email: 'A@qa.test ', isAdmin: true }), c(3, { disabled: true }), c(4, { edificioId: 2 }), c(5, { email: '' }), c(6, { email: '' })] });
+    assert.deepStrictEqual([...app.schedeStessaEmail('a@qa.test', 1, 1)].map((x) => x.id).join(), '2');
+    assert.strictEqual(await app.emailUsabileQui('a@qa.test', 1, 1), false); assert.match(domande[0], /"N2"/);
+    assert.strictEqual(await app.emailUsabileQui('nuova@qa.test', 1), true);
+    app.avvisaAltreSchede(app.__get('state').condomini[0]); assert.match(avvisi[0], /"N2" \(Int\. 2, Amm\. Edificio\)/);
+    app.avvisaAltreSchede(app.__get('state').condomini[4]); assert.strictEqual(avvisi.length, 1);
+  });
+});
+
 // Consolidato QA-CONS-022 (ADV-FUNC-009): un rappresentante per appartamento nei millesimi; "Riattiva" non per chi è uscito con un subentro
 describe('UNIT — QA-CONS-022: appartamento con più condomini e Riattiva dopo un subentro', () => {
   const Y = new Date().getFullYear();
@@ -2568,7 +2640,7 @@ describe('UNIT — QA-CONS-027: allegati delle occorrenze ricorrenti', () => {
     app.save = (k, v) => { salvati.push(v); return Promise.resolve(true); };
     app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
     app.render = () => {};
-    const btn = { dataset: { delAllegato: JSON.stringify({ id: 'a1' }) }, closest: () => null };
+    const btn = { dataset: { delAllegato: JSON.stringify({ id: 'a1', k: 'spese', r: idScheda }) }, closest: () => null };
     app.document.querySelectorAll = (sel) => (sel === '[data-del-allegato]' ? [btn] : []);
     app.bindAllegatiInTable([{ records: spese, stateKey: 'spese', appdataKey: 'cm_spese' }]);
     await btn.onclick();

@@ -903,6 +903,26 @@ describe('Storage: solo allegati, tipi ristretti (QA-CONS-033)', () => {
     await assertSucceeds(member().ref('buildings/1/allegati/r.pdf').getMetadata());
     await assertFails(put(member(), 'buildings/1/allegati/h.pdf', 'application/pdf'));
   });
+  const admin = () => st.authenticatedContext('u_admin', { role: 'adminEdificio', buildingId: '1' }).storage();
+  const metti = (s, p, segno) => s.ref(p).put(new Uint8Array([1, 2, 3]), { contentType: 'application/pdf', ...(segno ? { customMetadata: { contabile: segno } } : {}) });
+  it('un file già caricato non si sostituisce, né dall\'editor né dall\'amministratore, in entrambi gli spazi', async () => {
+    await assertSucceeds(metti(admin(), 'buildings/1/allegati/unico.pdf'));
+    await assertFails(metti(editor(), 'buildings/1/allegati/unico.pdf', 'si'));
+    await assertFails(metti(admin(), 'buildings/1/allegati/unico.pdf'));
+    await assertSucceeds(metti(admin(), 'buildings/1/documenti/unico.pdf'));
+    await assertFails(metti(admin(), 'buildings/1/documenti/unico.pdf'));
+    await assertSucceeds(admin().ref('buildings/1/documenti/unico.pdf').updateMetadata({ customMetadata: { condiviso: 'si' } }));
+  });
+  it('l\'editor cancella solo gli allegati delle spese; i file di verbali e scadenze e quelli vecchi restano agli amministratori', async () => {
+    await assertSucceeds(metti(editor(), 'buildings/1/allegati/fattura.pdf', 'si'));
+    await assertSucceeds(metti(admin(), 'buildings/1/allegati/verbale.pdf'));
+    await assertFails(editor().ref('buildings/1/allegati/verbale.pdf').updateMetadata({ customMetadata: { contabile: 'si' } }));
+    await assertFails(editor().ref('buildings/1/allegati/verbale.pdf').delete());
+    await assertFails(member().ref('buildings/1/allegati/fattura.pdf').delete());
+    await assertFails(st.authenticatedContext('u_ed2', { role: 'editor', buildingId: '2' }).storage().ref('buildings/1/allegati/fattura.pdf').delete());
+    await assertSucceeds(editor().ref('buildings/1/allegati/fattura.pdf').delete());
+    await assertSucceeds(admin().ref('buildings/1/allegati/verbale.pdf').delete());
+  });
 });
 
 // ─── Lotto B (2026-10-25): margine delle 1000 espressioni, ripristino, tipo degli allegati vecchi, tipi dei condomini ───

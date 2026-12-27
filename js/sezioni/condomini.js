@@ -621,6 +621,7 @@ function bindAzioniCondomini() {
       const condomini = state.condomini.filter(c=>c.id!==id);
       save('cm_condomini', condomini);
       setState({condomini});
+      avvisaAltreSchede(cond);
     };
   });
   // Admin reset password per condomino
@@ -667,10 +668,24 @@ function bindSchedaCondomini() {
       : c);
     save('cm_condomini', condomini);
     setState({condomini, modal:null});
+    avvisaAltreSchede(prima);
   };
   bindSchedaSubentro();
   // Wizard nuovo utente
   bindWizard();
+}
+
+// Altre schede attive del condominio con la stessa email: con quella email la persona può ancora entrare.
+function schedeStessaEmail(email, edificioId, escluso) {
+  const e = String(email || '').trim().toLowerCase(), oggi = ymdLocale(new Date());
+  if (!e) return [];
+  return state.condomini.filter(c => c.edificioId === edificioId && !c.superAdmin && c.id !== escluso && !c.disabled
+    && !uscitaArrivata(c, oggi) && String(c.email || '').trim().toLowerCase() === e);
+}
+// Dopo un'archiviazione o un'eliminazione: chi ha perso l'accesso ha un'altra scheda con cui rientrare?
+function avvisaAltreSchede(cond) {
+  const altre = schedeStessaEmail(cond?.email, cond?.edificioId, cond?.id);
+  if (altre.length) avvisa(`⚠️ L'email di "${cond.nome}" è anche in ${altre.length === 1 ? 'un\'altra scheda attiva' : altre.length + ' altre schede attive'}: ${altre.map(c => `"${c.nome}" (${c.appartamento || 'senza appartamento'}, ${c.isAdmin ? 'Amm. Edificio' : c.canEdit ? 'Modifica' : 'Lettura'})`).join(', ')}.\n\nCon quell'email la persona potrebbe ancora entrare: se non deve più accedere, archivia anche ${altre.length === 1 ? 'quella' : 'quelle'} o cambia l'email.`);
 }
 
 // Decisione del 2026-10-15: un'email vale per un solo condominio. Se è già in
@@ -678,7 +693,10 @@ function bindSchedaCondomini() {
 // la persona continua a entrare in quello: l'amministratore viene avvisato e
 // sceglie se salvare lo stesso (l'email serve comunque per le notifiche).
 // Se la verifica non riesce non blocca il salvataggio.
-async function emailUsabileQui(email, edificioId) {
+async function emailUsabileQui(email, edificioId, escluso) {
+  const doppie = schedeStessaEmail(email, edificioId, escluso);
+  if (doppie.length && !await chiedi(`Questa email è già nella scheda di ${doppie.map(c => '"' + c.nome + '"').join(', ')}, in questo condominio.\n\nOgni persona entra con una sola scheda: con due schede uguali non è detto che usi quella giusta, e se ne archivi una può rientrare con l'altra.\n\nSalvare lo stesso?`,
+    { titolo: 'Email già usata in questo condominio', conferma: 'Salva lo stesso' })) return false;
   if (!email || !window._fb?.httpsCallable) return true;
   try {
     const { functionsInstance, httpsCallable } = window._fb;
@@ -713,7 +731,7 @@ async function salvaSchedaCondomino(m) {
       return;
     }
     const emailPrima = m.data?.id ? String(state.condomini.find(c => c.id === m.data.id)?.email || '') : '';
-    if (email && email.toLowerCase() !== emailPrima.toLowerCase() && !await emailUsabileQui(email, edificioId)) return;
+    if (email && email.toLowerCase() !== emailPrima.toLowerCase() && !await emailUsabileQui(email, edificioId, m.data?.id)) return;
     const telefono = (document.getElementById('m-tel')?.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
     const telPrima = m.data?.id ? String(state.condomini.find(c => c.id === m.data.id)?.telefono || '') : '';
     if (telefono && telefono !== telPrima && !numeroWa(telefono) && !await chiedi('Il numero "' + telefono + '" non sembra un cellulare: WhatsApp non si potrà aprire per questo condomino.\n\nSalvare lo stesso?', { titolo: 'Cellulare da controllare', conferma: 'Salva lo stesso' })) return;
@@ -877,7 +895,7 @@ function bindSchedaSubentro() {
     const { inizio } = periodoCondomino(vecchio);
     if (inizio && data <= inizio) return err('La data del subentro deve venire dopo l\'ingresso di ' + vecchio.nome + ' (' + dataPdf(inizio) + ').');
     const edificioId = vecchio.edificioId || state.edificioAttivo;
-    if (email && !await emailUsabileQui(email, edificioId)) return;
+    if (email && !await emailUsabileQui(email, edificioId, vecchio.id)) return;
     const avvisoLavori = avvisoUscitaLavori(vecchio);
     if (avvisoLavori && !await chiedi(avvisoLavori, { titolo: 'Lavori deliberati a suo carico', conferma: 'Registra il subentro', pericolo: false })) return;
     const nuovo = { id: newId(), nome, appartamento: vecchio.appartamento || '', email, username: '', canEdit: ruolo === 'modifica', isAdmin: false, superAdmin: false,
