@@ -411,7 +411,12 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
     it('messaggi aperti: l\'amministratore crea la voce e la allunga; nessuno la cancella o la riscrive', async () => {
       const voce = (extra = {}) => ({ evento: 'avviso', titolo: 'Acqua', aperti: [{ id: 1, nome: 'Mario', ora: '2026-10-19T10:00:00Z' }], autoreUid: 'u_admin', creatoIl: now(), aggiornatoIl: now(), ...extra });
       await assertSucceeds(admin().doc('buildings/1/inviiWhatsapp/a').set(voce()));
-      await assertSucceeds(admin().doc('buildings/1/inviiWhatsapp/a').update({ aperti: [{ id: 1 }, { id: 2 }], aggiornatoIl: now() }));
+      await assertSucceeds(admin().doc('buildings/1/inviiWhatsapp/a').update({ aperti: [voce().aperti[0], { id: 2 }], aggiornatoIl: now() }));
+      // Lo storico si allunga soltanto: niente voci tolte, cambiate o scambiate di posto.
+      for (const aperti of [[], [{ id: 2 }], [voce().aperti[0]], [{ id: 9 }, { id: 2 }], [{ id: 2 }, voce().aperti[0], { id: 3 }]]) {
+        await assertFails(admin().doc('buildings/1/inviiWhatsapp/a').update({ aperti, aggiornatoIl: now() }));
+      }
+      await assertSucceeds(admin().doc('buildings/1/inviiWhatsapp/a').update({ aperti: firebase.firestore.FieldValue.arrayUnion({ id: 3 }), aggiornatoIl: now() }));
       await assertFails(admin().doc('buildings/1/inviiWhatsapp/a').update({ titolo: 'Altro', aggiornatoIl: now() }));
       await assertFails(admin().doc('buildings/1/inviiWhatsapp/a').delete());
       await assertSucceeds(admin().doc('buildings/1/inviiWhatsapp/a').get());
@@ -439,6 +444,25 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
       await assertFails(admin().doc('buildings/1/impostazioni/millesimi').set(cfg('u_admin', { attivo: 'si' })));
       await assertFails(admin().doc('buildings/1/impostazioni/millesimi').set(cfg('u_editor')));
       await assertFails(admin().doc('buildings/1/impostazioni/millesimi').delete());
+    });
+  });
+
+  describe('fondo cassa minimo', () => {
+    const doc = (chi) => chi.doc('buildings/1/impostazioni/cassa');
+    const cfg = (uid, extra = {}) => ({ minimo: 300, aggiornatoDa: uid, aggiornatoIl: now(), ...extra });
+    it('lo imposta solo l\'amministratore del condominio; lo legge tutto il condominio', async () => {
+      await assertSucceeds(doc(admin()).set(cfg('u_admin')));
+      await assertSucceeds(doc(admin()).set(cfg('u_admin', { minimo: 0 })));
+      await assertSucceeds(doc(member()).get());
+      await assertFails(doc(ctx('u_m2', { role: 'member', buildingId: '2' })).get());
+      await assertFails(doc(editor()).set(cfg('u_editor')));
+      await assertFails(doc(member()).set(cfg('u_member')));
+      await assertFails(doc(ctx('u_a2', { role: 'adminEdificio', buildingId: '2' })).set(cfg('u_a2')));
+    });
+    it('solo un numero da 0 a un milione, firmato', async () => {
+      for (const minimo of [-1, 1000001, '300', null]) await assertFails(doc(admin()).set(cfg('u_admin', { minimo })));
+      await assertFails(doc(admin()).set(cfg('u_admin', { altro: 1 })));
+      await assertFails(doc(admin()).set(cfg('u_editor')));
     });
   });
 
@@ -635,10 +659,11 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
       }
     });
     // Audit 2026-10-19
-    // (che lo spazio sia quello del proprio condominio lo controllano le storage.rules alla lettura)
     it('file solo nello spazio allegati; data64 solo come data: in base64', async () => {
       const no = async (a) => assertFails(editor().doc('buildings/1/expenses/68').set(rec('u_editor', 68, { allegati: [a] })));
       await no(all({ storagePath: 'buildings/1/altro/x' }));
+      await no(all({ storagePath: 'buildings/2/allegati/x' }));   // file di un altro condominio (audit 2026-12-27)
+      await no(all({ storagePath: 'buildings/2/documenti/x' }));
       await no(all({ storagePath: 'javascript:alert(1)' }));
       await no(all({ storagePath: 'buildings/1/allegati/../../2/allegati/x' }));
       await no(all({ storagePath: 5 }));
@@ -648,6 +673,53 @@ describe('buildings/** — modello per edificio (fase 2)', () => {
       await no(leg('data:text/html,<script>alert(1)</script>'));
       await assertSucceeds(editor().doc('buildings/1/expenses/69').set(rec('u_editor', 69, {
         allegati: [leg('data:application/pdf;base64,JVBERi0='), leg('data:image/jpeg;base64,/9j/' + 'A'.repeat(700000)), all()] })));
+    });
+  });
+
+  // Audit 2026-12-27
+  describe('campi, dimensioni e note riservate', () => {
+    it('un campo che l\'app non conosce è rifiutato; uno vecchio già salvato non blocca le modifiche', async () => {
+      await assertFails(editor().doc('buildings/1/expenses/80').set(rec('u_editor', 80, { campoInventato: 'x' })));
+      await assertSucceeds(superA().doc('buildings/1/expenses/80').set(rec('u_super', 80, { campoInventato: 'x' }))); // ripristino di una copia vecchia
+      await seedDoc('buildings/1/expenses/81', { id: 81, edificioId: 1, _createdBy: 'backfill', _createdAt: T0, vecchio: 1 });
+      const base = { _createdBy: 'backfill', _createdAt: T0 };
+      await assertSucceeds(editor().doc('buildings/1/expenses/81').set(rec('u_editor', 81, { ...base, vecchio: 1 })));
+      await assertFails(editor().doc('buildings/1/expenses/81').set(rec('u_editor', 81, { ...base, vecchio: 1, altro: 1 })));
+      await assertSucceeds(editor().doc('buildings/1/expenses/81').set(rec('u_editor', 81, base)));
+    });
+    it('testi ed elenchi oltre misura rifiutati, entro misura accettati', async () => {
+      const ok = (extra) => assertSucceeds(admin().doc('buildings/1/minutes/82').set(rec('u_admin', 82, extra)));
+      const no = (extra) => assertFails(admin().doc('buildings/1/minutes/83').set(rec('u_admin', 83, extra)));
+      await ok({ testo: 'x'.repeat(40000), decisioni: Array(200).fill('d'.repeat(200)), split: Array(300).fill({ id: 1, perc: 1 }) });
+      await no({ testo: 'x'.repeat(50001) });
+      await no({ descrizione: 'x'.repeat(30000), note: 'x'.repeat(30000) });
+      await no({ split: Array(1001).fill({ id: 1 }) });
+      await no({ storicoAggiornamenti: Array(1001).fill({ nota: 'x' }) });
+      await no({ decisioni: Array(501).fill('x') });
+      await no({ decisioni: ['x'.repeat(50001)] });
+      await no({ titolo: ['elenco'] });
+      await no({ testo: { a: 1 } });
+    });
+    it('nota riservata: solo gli amministratori del condominio', async () => {
+      const nota = (uid, id, extra = {}) => { const { titolo, ...r } = rec(uid, id, { notaRiservata: 'Motivo', ...extra }); return r; };
+      const via = 'buildings/1/riservati/84';
+      await assertSucceeds(admin().doc(via).set(nota('u_admin', 84)));
+      await assertSucceeds(admin().collection('buildings/1/riservati').get());
+      await assertSucceeds(superA().doc(via).get());
+      for (const u of [editor(), member(), ctx('u_admin2', { role: 'adminEdificio', buildingId: '2' })]) await assertFails(u.doc(via).get());
+      await assertFails(editor().doc('buildings/1/riservati/85').set(nota('u_editor', 85)));
+      await assertFails(admin().doc('buildings/1/riservati/85').set(nota('u_admin', 85, { nome: 'x' })));
+      await assertFails(admin().doc('buildings/1/riservati/85').set(nota('u_admin', 85, { notaRiservata: 'x'.repeat(501) })));
+      await assertFails(admin().doc(via).delete());
+    });
+    it('nella scheda letta da tutti resta solo la nota del subentro', async () => {
+      const base = { _createdBy: 'backfill', _createdAt: T0, nome: 'Rossi' };
+      await assertSucceeds(admin().doc('buildings/1/members/86').set(rec('u_admin', 86, { disabledNote: 'Subentro: Verdi dal 01/02/2027' })));
+      await assertSucceeds(admin().doc('buildings/1/members/87').set(rec('u_admin', 87, { disabledNote: null })));
+      await assertFails(admin().doc('buildings/1/members/88').set(rec('u_admin', 88, { disabledNote: 'Moroso' })));
+      await seedDoc('buildings/1/members/89', { id: 89, edificioId: 1, ...base, disabledNote: 'Nota vecchia' });
+      await assertSucceeds(admin().doc('buildings/1/members/89').set(rec('u_admin', 89, { ...base, nome: 'Rossi M.', disabledNote: 'Nota vecchia' })));
+      await assertFails(admin().doc('buildings/1/members/89').set(rec('u_admin', 89, { ...base, disabledNote: 'Nota cambiata' })));
     });
   });
 
@@ -762,6 +834,7 @@ describe('migrationJobs/{jobId} — mai accessibile dal client', () => {
   });
 });
 
+const posto = (uid, n, giorni = 0) => `clientErrors/${uid}_${Math.floor(Date.now() / 86400000) + giorni}_${n}`;
 describe('clientErrors — segnalazioni di errore dai browser (fase 3)', () => {
   const firebase = require('firebase/compat/app').default;
   require('firebase/compat/firestore');
@@ -771,14 +844,23 @@ describe('clientErrors — segnalazioni di errore dai browser (fase 3)', () => {
   const superA = () => testEnv.authenticatedContext('u_super', { role: 'superAdmin' }).firestore();
 
   it('un utente autenticato aggiunge una segnalazione a proprio nome', async () => {
-    await assertSucceeds(member().collection('clientErrors').add(ok('u_member')));
+    await assertSucceeds(member().doc(posto('u_member', 0)).set(ok('u_member')));
+    await assertSucceeds(member().doc(posto('u_member', 29)).set(ok('u_member')));
+  });
+  it('al massimo 30 al giorno: un posto già preso, fuori elenco, di un altro giorno o di un altro account non vale; serve un ruolo', async () => {
+    await assertSucceeds(member().doc(posto('u_member', 7)).set(ok('u_member')));
+    for (const p of [posto('u_member', 7), posto('u_member', 30), posto('u_member', '07'), posto('u_altro', 8), posto('u_member', 8, -1), 'clientErrors/libero']) {
+      await assertFails(member().doc(p).set(ok('u_member')));
+    }
+    const senza = testEnv.authenticatedContext('u_senza').firestore();
+    await assertFails(senza.doc(posto('u_senza', 1)).set(ok('u_senza')));
   });
   it('non a nome di altri, non da anonimo, non con campi extra o troppo lunghi', async () => {
-    await assertFails(member().collection('clientErrors').add(ok('u_altro')));
-    await assertFails(testEnv.unauthenticatedContext().firestore().collection('clientErrors').add(ok('u_member')));
-    await assertFails(member().collection('clientErrors').add(ok('u_member', { extra: 1 })));
-    await assertFails(member().collection('clientErrors').add(ok('u_member', { message: 'x'.repeat(501) })));
-    await assertFails(member().collection('clientErrors').add(ok('u_member', { at: new Date(2020, 0, 1) })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok('u_altro')));
+    await assertFails(testEnv.unauthenticatedContext().firestore().doc(posto('u_member', 1)).set(ok('u_member')));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok('u_member', { extra: 1 })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok('u_member', { message: 'x'.repeat(501) })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok('u_member', { at: new Date(2020, 0, 1) })));
   });
   it('solo il superAdmin legge e cancella; nessuno modifica', async () => {
     await testEnv.withSecurityRulesDisabled((c) => c.firestore().doc('clientErrors/e1').set({ message: 'x', uid: 'u_member' }));
@@ -860,13 +942,13 @@ describe('clientErrors: limiti su tutti i campi (QA-CONS-032)', () => {
   const member = () => testEnv.authenticatedContext('u_member', { role: 'member', buildingId: '1' }).firestore();
   const ok = (extra = {}) => ({ message: 'x', stack: 's', page: 'spese', uid: 'u_member', role: 'member', buildingId: '1', ua: 'u', at: now(), ...extra });
   it('role, buildingId e gli altri campi hanno una lunghezza massima e il tipo giusto', async () => {
-    await assertSucceeds(member().collection('clientErrors').add(ok()));
-    await assertFails(member().collection('clientErrors').add(ok({ role: 'x'.repeat(41) })));
-    await assertFails(member().collection('clientErrors').add(ok({ buildingId: 'x'.repeat(65) })));
-    await assertFails(member().collection('clientErrors').add(ok({ role: 5 })));
-    await assertFails(member().collection('clientErrors').add(ok({ stack: 'x'.repeat(2001) })));
-    await assertFails(member().collection('clientErrors').add(ok({ page: 'x'.repeat(41) })));
-    await assertFails(member().collection('clientErrors').add(ok({ ua: 'x'.repeat(201) })));
+    await assertSucceeds(member().doc(posto('u_member', 1)).set(ok()));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok({ role: 'x'.repeat(41) })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok({ buildingId: 'x'.repeat(65) })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok({ role: 5 })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok({ stack: 'x'.repeat(2001) })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok({ page: 'x'.repeat(41) })));
+    await assertFails(member().doc(posto('u_member', 1)).set(ok({ ua: 'x'.repeat(201) })));
   });
 });
 
@@ -1154,6 +1236,10 @@ describe('Storage: i file fuori dallo spazio allegati non sono leggibili (DAT-00
       await assertFails(s.ref('buildings/1/altro/x.pdf').getMetadata());
       await assertFails(s.ref('buildings/1/altro/x.pdf').delete());
     }
+  });
+  it('dentro allegati/ l\'elenco dei file è solo per gli amministratori (audit 2026-12-27)', async () => {
+    await assertSucceeds(as('u_admin', { role: 'adminEdificio', buildingId: '1' }).ref('buildings/1/allegati').listAll());
+    for (const role of ['member', 'editor']) await assertFails(as('u_x', { role, buildingId: '1' }).ref('buildings/1/allegati').listAll());
   });
   it('dentro allegati/ il condominio legge, un altro condominio no', async () => {
     await assertSucceeds(as('u_member', { role: 'member', buildingId: '1' }).ref('buildings/1/allegati/x.pdf').getMetadata());

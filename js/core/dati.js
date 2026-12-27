@@ -90,18 +90,25 @@ function autoreRecord(key, rec) {
 // saveRecords li divide di nuovo nei due documenti.
 // ═══════════════════════════════════════════════════════════════
 const CAMPI_CONTATTO = ['email', 'telefono'];
-// Percorsi dei documenti contatti che esistono sul server (creazione o modifica).
+// La nota riservata (motivazione di una disattivazione) sta in buildings/{b}/riservati/{id}, che leggono solo gli
+// amministratori (audit 2026-12-27). Stesso meccanismo: un documento per condomino, con lo stesso id.
+const PARTI_CONDOMINO = [
+  { coll: 'contatti', campi: CAMPI_CONTATTO, extra: (r) => ({ emailLower: r.email ? String(r.email).toLowerCase() : null }) },
+  { coll: 'riservati', campi: ['notaRiservata'], extra: () => ({}) },
+];
+const CAMPI_A_PARTE = PARTI_CONDOMINO.flatMap(p => p.campi);
+// Percorsi dei documenti contatti e riservati che esistono sul server (creazione o modifica).
 const _contattiNoti = new Set();
-function senzaContatti(r) { const o = { ...r }; CAMPI_CONTATTO.forEach(k => delete o[k]); return o; }
-function soloContatti(r) {
+function senzaContatti(r) { const o = { ...r }; CAMPI_A_PARTE.forEach(k => delete o[k]); return o; }
+function soloParte(p, r) {
   const o = { id: r.id, edificioId: r.edificioId };
-  CAMPI_CONTATTO.forEach(k => { if (r[k] != null && r[k] !== '') o[k] = r[k]; });
+  p.campi.forEach(k => { if (r[k] != null && r[k] !== '') o[k] = r[k]; });
   return o;
 }
-const haContatti = (c) => CAMPI_CONTATTO.some(k => k in c);
-function contattiRef(rec) {
+const haCampi = (p, c) => p.campi.some(k => k in c);
+function parteRef(p, rec) {
   const { db, doc } = window._fb;
-  return doc(db, 'buildings', String(rec.edificioId), 'contatti', String(rec.id));
+  return doc(db, 'buildings', String(rec.edificioId), p.coll, String(rec.id));
 }
 
 // Salvataggi in coda per chiave: due salvataggi ravvicinati della stessa
@@ -285,7 +292,7 @@ async function saveRecords(key, val, opz = {}) {
   }
   // Un salvataggio è sempre un solo batch atomico (ADV-FUNC-035): oltre il limite
   // ci si ferma PRIMA di scrivere qualsiasi cosa, così il ripristino dello stato
-  // a schermo (fbSaveKeyNow) dice il vero. Un condomino vale 2 scritture (scheda + contatti).
+  // a schermo (fbSaveKeyNow) dice il vero. Un condomino vale 2 scritture (scheda + contatti), 3 con la nota riservata.
   // Eccezione esplicita: il ripristino da backup (opz.aBlocchi) scrive a blocchi.
   if (!opz.aBlocchi && writes.length > MAX_SCRITTURE_SALVATAGGIO) {
     throw new Error(`Troppe modifiche insieme (${writes.length}): al massimo ${MAX_SCRITTURE_SALVATAGGIO} alla volta.`);
@@ -300,7 +307,7 @@ async function saveRecords(key, val, opz = {}) {
       blocco.forEach(([ref, data, opts]) => opts ? tx.set(ref, data, opts) : tx.set(ref, data));
     }), () => scrittureGiaFatte(blocco));
   }
-  writes.forEach(([ref]) => { if (/\/contatti\//.test(ref.path)) _contattiNoti.add(ref.path); });
+  writes.forEach(([ref]) => { if (/\/(contatti|riservati)\//.test(ref.path)) _contattiNoti.add(ref.path); });
   await aggiornaVersioni(key, writes);
 }
 
@@ -329,35 +336,37 @@ function scriviRecord(writes, ref, rec, prev, uid, extra = {}) {
   return true;
 }
 
-// Contatti di un condomino: buildings/{b}/contatti/{id}. Si scrivono se sono
+// Contatti e nota riservata di un condomino: buildings/{b}/{contatti|riservati}/{id}. Si scrivono se sono
 // cambiati, oppure se il documento non esiste ancora e il condomino viene
 // salvato (record non migrato: i contatti passano dal vecchio record al nuovo
 // documento nello stesso salvataggio).
 function scriviContatti(writes, rec, prev, uid, condominoScritto) {
-  const ref = contattiRef(rec);
-  const nuovi = soloContatti(rec);
-  const esiste = _contattiNoti.has(ref.path);
-  const prima = prev ? soloContatti(prev) : null;
-  const extra = { emailLower: nuovi.email ? String(nuovi.email).toLowerCase() : null };
-  if (esiste) { scriviRecord(writes, ref, nuovi, prima || {}, uid, extra); return; }
-  const cambiati = !prima || stableStringify(prima) !== stableStringify(nuovi);
-  if (haContatti(nuovi) && (cambiati || condominoScritto)) scriviRecord(writes, ref, nuovi, null, uid, extra);
+  PARTI_CONDOMINO.forEach(p => {
+    const ref = parteRef(p, rec);
+    const nuovi = soloParte(p, rec);
+    const esiste = _contattiNoti.has(ref.path);
+    const prima = prev ? soloParte(p, prev) : null;
+    const extra = p.extra(nuovi);
+    if (esiste) { scriviRecord(writes, ref, nuovi, prima || {}, uid, extra); return; }
+    const cambiati = !prima || stableStringify(prima) !== stableStringify(nuovi);
+    if (haCampi(p, nuovi) && (cambiati || condominoScritto)) scriviRecord(writes, ref, nuovi, null, uid, extra);
+  });
 }
 
-// Cancellazione logica di un condomino e dei suoi contatti. Un record non
+// Cancellazione logica di un condomino, dei suoi contatti e della nota riservata. Un record non
 // ancora migrato perde email e telefono (le regole non li accettano più nel
 // condomino): passano in un documento contatti, cancellato anche lui.
 function cancellaCondomino(writes, prev, uid) {
   const { deleteField, serverTimestamp } = window._fb;
   writes.push([recordRef('cm_condomini', prev), { ...cancellazione(uid),
     ...Object.fromEntries([...CAMPI_CONTATTO, 'emailLower'].map(k => [k, deleteField()])) }, { merge: true }]);
-  const ref = contattiRef(prev);
-  const contatti = soloContatti(prev);
-  if (_contattiNoti.has(ref.path)) writes.push([ref, cancellazione(uid), { merge: true }]);
-  else if (haContatti(contatti)) {
-    writes.push([ref, { ...contatti, emailLower: contatti.email ? String(contatti.email).toLowerCase() : null,
-      ...cancellazione(uid), _createdBy: uid, _createdAt: serverTimestamp() }, null]);
-  }
+  PARTI_CONDOMINO.forEach(p => {
+    const ref = parteRef(p, prev), dati = soloParte(p, prev);
+    if (_contattiNoti.has(ref.path)) writes.push([ref, cancellazione(uid), { merge: true }]);
+    else if (haCampi(p, dati)) {
+      writes.push([ref, { ...dati, ...p.extra(dati), ...cancellazione(uid), _createdBy: uid, _createdAt: serverTimestamp() }, null]);
+    }
+  });
 }
 
 // Modifiche e cancellazioni (scritture con merge) di record di cui si conosce
@@ -475,8 +484,17 @@ async function aggiornaVersioni(key, writes) {
   // rilettura (era una richiesta in più per ogni cancellazione), basta
   // dimenticarne la versione.
   writes.filter(([, data]) => data && data._deleted === true).forEach(([ref]) => _versioni[key].delete(ref.path));
-  await Promise.all(writes.filter(([, data]) => !(data && data._deleted === true)).map(async ([ref]) => {
-    try { const snap = await conLinea(() => getDocFromServer(ref)); if (snap.exists()) { _versioni[key].set(ref.path, versioneDi(snap.data())); ricordaAutore(ref.path, snap.data()); } }
+  await Promise.all(writes.filter(([, data]) => !(data && data._deleted === true)).map(async ([ref, data]) => {
+    try {
+      const snap = await conLinea(() => getDocFromServer(ref));
+      if (!snap.exists()) return;
+      const cur = snap.data();
+      // Fra il salvataggio e questa rilettura un altro ha già cambiato la voce: la sua versione non è quella che
+      // si vede qui. Si tiene la vecchia (o una che non combacia mai), così il prossimo salvataggio si ferma
+      // con l'avviso invece di cancellare la sua modifica (audit 2026-12-27).
+      if (data?._updatedBy && cur._updatedBy !== data._updatedBy) { if (!_versioni[key].has(ref.path)) _versioni[key].set(ref.path, 'cambiata da un altro'); return; }
+      _versioni[key].set(ref.path, versioneDi(cur)); ricordaAutore(ref.path, cur);
+    }
     catch (e) { _versioni[key].delete(ref.path); } // versione sconosciuta: nessun controllo, come prima
   }));
 }
@@ -490,7 +508,7 @@ async function aggiornaVersioni(key, writes) {
 const CAMPI_RUOLO = ['isAdmin', 'canEdit'];
 function senzaRuolo(r) {
   const o = {};
-  Object.keys(r || {}).forEach(k => { if (!k.startsWith('_') && k !== 'emailLower' && !CAMPI_RUOLO.includes(k) && !CAMPI_CONTATTO.includes(k)) o[k] = r[k]; });
+  Object.keys(r || {}).forEach(k => { if (!k.startsWith('_') && k !== 'emailLower' && !CAMPI_RUOLO.includes(k) && !CAMPI_A_PARTE.includes(k)) o[k] = r[k]; });
   return o;
 }
 async function rinfrescaVersione(key, rec) {
@@ -607,18 +625,18 @@ function fromDocs(docs) {
 // Non tocca la memoria dell'app: restituisce { perId, docs } e i documenti si
 // registrano in fbApplicaBuildings (PERF-003: la lettura può partire in anticipo
 // e venire scartata).
-async function leggiContatti(edifici) {
+async function leggiContatti(edifici, coll = 'contatti') {
   const { db, getDocs, collection } = window._fb;
   const perId = new Map();
   const tutti = [];
   try {
     await Promise.all(edifici.map(async (ed) => {
-      const docs = (await getDocs(collection(db, 'buildings', String(ed.id), 'contatti'))).docs;
+      const docs = (await getDocs(collection(db, 'buildings', String(ed.id), coll))).docs;
       tutti.push(...docs);
       docs.forEach(d => { const c = d.data(); if (!c._deleted) perId.set(String(ed.id) + '/' + d.id, c); });
     }));
   } catch (e) {
-    console.warn('Contatti dei condomini non letti:', e.code || e.message);
+    console.warn('Dati a parte dei condomini non letti (' + coll + '):', e.code || e.message);
     return null;
   }
   return { perId, docs: tutti };
@@ -629,7 +647,7 @@ function unisciContatti(lista, perId) {
     const c = perId.get(String(m.edificioId) + '/' + String(m.id));
     if (!c) return m;
     const o = { ...m };
-    CAMPI_CONTATTO.forEach(k => { if (c[k] != null) o[k] = c[k]; });
+    CAMPI_A_PARTE.forEach(k => { if (c[k] != null) o[k] = c[k]; });
     return o;
   });
 }
@@ -655,6 +673,7 @@ async function leggiRecordEdifici(profile, edifici) {
   // I contatti (solo amministratori ed editor) partono insieme alle altre
   // collezioni: prima si aspettava la fine di tutte per leggerli.
   const contattiP = canUserEdit(profile) ? leggiContatti(edifici) : Promise.resolve(null);
+  const riservatiP = canUserAdmin(profile) ? leggiContatti(edifici, 'riservati') : Promise.resolve(null);
   await Promise.all(RECORD_KEYS.filter(k => APPDATA_CONFIG[k].coll).map(async (key) => {
     const parts = await Promise.all(edifici.map(async (ed) => key === 'cm_documenti'
       ? (await leggiDocumenti(profile, String(ed.id))) || (documentiNonLetti = true, [])
@@ -662,9 +681,9 @@ async function leggiRecordEdifici(profile, edifici) {
     docsPerKey[key] = parts.flat();
     perKey[key] = fromDocs(docsPerKey[key]);
   }));
-  const contatti = await contattiP;
-  if (perKey.cm_condomini && canUserEdit(profile)) perKey.cm_condomini = unisciContatti(perKey.cm_condomini, contatti && contatti.perId);
-  return { perKey, docsPerKey, contatti, documentiNonLetti };
+  const [contatti, riservati] = await Promise.all([contattiP, riservatiP]);
+  if (perKey.cm_condomini && canUserEdit(profile)) perKey.cm_condomini = unisciContatti(unisciContatti(perKey.cm_condomini, contatti && contatti.perId), riservati && riservati.perId);
+  return { perKey, docsPerKey, contatti, riservati, documentiNonLetti };
 }
 
 // Carica edifici e dati per edificio: tutti per il superAdmin, solo il proprio
@@ -705,10 +724,10 @@ function fbApplicaBuildings(r) {
   _documentiNonLetti = !!r.documentiNonLetti;
   if (r.docsEdifici.length) setVersioni('cm_edifici', r.docsEdifici);
   Object.entries(r.docsPerKey).forEach(([key, docs]) => setVersioni(key, docs));
-  if (r.contatti) {
-    setVersioni('cm_condomini', r.contatti.docs);
-    r.contatti.docs.forEach(d => _contattiNoti.add(d.ref.path));
-  }
+  [r.contatti, r.riservati].filter(Boolean).forEach(p => {
+    setVersioni('cm_condomini', p.docs);
+    p.docs.forEach(d => _contattiNoti.add(d.ref.path));
+  });
   _cache.cm_edifici = r.edifici;
   setServerSnap('cm_edifici', r.edifici);
   Object.entries(r.perKey).forEach(([key, arr]) => { _cache[key] = arr; setServerSnap(key, arr); });
@@ -728,7 +747,7 @@ function fbApplicaBuildings(r) {
 const RECORD_SCHEMA = {
   arrays: { allegati: 'object', split: 'object', storicoAggiornamenti: 'object', argomenti: 'string', decisioni: 'string' },
   text: ['titolo', 'testo', 'descrizione', 'descrizioneSintetica', 'nome', 'appartamento', 'email', 'username', 'note', 'responsabile',
-    'indirizzo', 'categoria', 'tipo', 'tipoSpesa', 'stato', 'data', 'scadenza', 'telefono', 'validoFino', 'dataIngresso', 'dataUscita', 'notificaEmail', 'tabellaMillesimi'],
+    'indirizzo', 'categoria', 'tipo', 'tipoSpesa', 'stato', 'data', 'scadenza', 'telefono', 'validoFino', 'dataIngresso', 'dataUscita', 'notificaEmail', 'tabellaMillesimi', 'notaRiservata'],
 };
 
 function normalizeRecords(arr) {

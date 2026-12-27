@@ -93,6 +93,38 @@ async function allineaPermessi(ref, before) {
   }
 }
 
+// Dopo un ripristino (scripts/restore-backup.js) i permessi degli account, che stanno fuori dal database, sono
+// quelli di prima del ripristino. Qui si riportano alle schede ripristinate, solo verso il BASSO e senza guardare
+// le date: chi oggi ha più della sua scheda scende, chi non ha una scheda attiva li perde. Chi dovrebbe averne di
+// più, o ha la scheda in un altro condominio, si elenca: lo decide il Super Admin da Condomini.
+async function riallineaDopoRipristino(actor = 'ripristino') {
+  const schede = new Map();
+  (await db().collectionGroup('members').get()).docs.forEach((d) => {
+    const m = d.data();
+    if (m.uid) schede.set(m.uid, [...(schede.get(m.uid) || []), { m, buildingId: d.ref.parent.parent.id }]);
+  });
+  const esito = { ridotti: [], daAlzare: [] };
+  let pagina;
+  do {
+    const r = await auth().listUsers(1000, pagina);
+    for (const u of r.users) {
+      const c = u.customClaims || {};
+      if (c.role === 'superAdmin') continue;
+      const attive = (schede.get(u.uid) || []).filter((s) => membroAttivo(s.m));
+      const sua = attive.find((s) => String(s.buildingId) === String(c.buildingId));
+      if (c.role) {
+        const ruolo = sua ? ruoloDa(sua.m) : null;
+        const meno = !ruolo || LIVELLO[ruolo] < (LIVELLO[c.role] || 0);
+        if (meno && await riduciPermessi(u.uid, c.buildingId, ruolo, actor)) esito.ridotti.push({ uid: u.uid, da: c.role, a: ruolo });
+      }
+      const vuole = sua || attive[0];
+      if (vuole && (!sua || LIVELLO[ruoloDa(vuole.m)] > (LIVELLO[c.role] || 0))) esito.daAlzare.push({ uid: u.uid, da: sua ? c.role : null, a: ruoloDa(vuole.m), buildingId: vuole.buildingId });
+    }
+    pagina = r.pageToken;
+  } while (pagina);
+  return esito;
+}
+
 // Chi ha una data di uscita futura perde l'accesso quando arriva il giorno:
 // nessuno scrive il record quel giorno, quindi ci pensa questo controllo notturno.
 async function revocaUsciti(oggi = dataTraGiorni(0)) {
@@ -117,4 +149,5 @@ exports.permessiUsciti = onSchedule({ schedule: '30 0 * * *', timeZone: 'Europe/
 exports.membroAttivo = membroAttivo;
 exports.togliPermessi = togliPermessi;
 exports.allineaPermessi = allineaPermessi;
-exports._test = { allineaPermessi, revocaUsciti, riduciPermessi };
+exports.riallineaDopoRipristino = riallineaDopoRipristino;
+exports._test = { riallineaDopoRipristino, allineaPermessi, revocaUsciti, riduciPermessi };

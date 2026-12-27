@@ -234,6 +234,14 @@ function contenuto(coll, r) {
     testo: `Assemblea ${r.tipo || ''} del ${dataIt(r.data)}\n${(r.decisioni || []).map((d) => '- ' + d).join('\n')}` };
 }
 
+// L'autore è un amministratore attivo di questo condominio, oppure il Super Admin.
+async function puoAvvisare(buildingId, uid, mappa) {
+  if (!uid) return false;
+  if ([...mappa.values()].some((m) => m.uid === uid && m.isAdmin === true && !m._deleted && !m.disabled && !uscitaArrivata(m) && !ingressoFuturo(m))) return true;
+  return await require('./eventi').eGestore(db(), uid)
+    || ((await db().doc('appdata/cm_config').get()).data() || {}).superAdminUid === uid;
+}
+
 exports.notificaVita = onDocumentWritten({ document: 'buildings/{buildingId}/{coll}/{docId}', region: 'europe-west1', secrets: [GMAIL_APP_PASSWORD] }, async (event) => {
   const { buildingId, coll, docId } = event.params;
   if (!TIPI[coll]) return;
@@ -255,9 +263,17 @@ exports.notificaVita = onDocumentWritten({ document: 'buildings/{buildingId}/{co
     : String(event.id || Date.now()).replace(/[^\w-]/g, '').slice(0, 60);
   if (!Array.isArray(dopo.notificaDestinatari)) return; // sempre l'elenco scelto, mai "tutti" implicito
   const mappa = await condomini(buildingId);
+  const titolo = unaRiga(dopo.titolo || TIPI[coll].etichetta);
+  // Chi ha pubblicato deve amministrare il condominio ADESSO: il token di chi è appena stato revocato vale ancora
+  // per qualche minuto e basta alle regole per scrivere l'avviso, non per mandare email (audit 2026-12-27).
+  if (!await puoAvvisare(buildingId, dopo._updatedBy, mappa)) {
+    const ref = await apriStorico(buildingId, `vita_${coll}_${docId}_${quando}`, { tipo: TIPI[coll].voce, recordId: docId, autoreUid: dopo._updatedBy || null,
+      oggetto: `${TIPI[coll].etichetta}: ${titolo}`, destinatari: [], esclusi: [], n: 0, allegato: null });
+    if (ref) await ref.update({ stato: 'bloccata', errore: 'Chi ha pubblicato non è più un amministratore del condominio.' });
+    return;
+  }
   const { ok, esclusi } = scegli(mappa, dopo.notificaDestinatari.slice(0, MAX_DESTINATARI));
   const edificio = await nomeEdificio(buildingId);
-  const titolo = unaRiga(dopo.titolo || TIPI[coll].etichetta);
   const { html, testo } = contenuto(coll, dopo);
   await inviaCollettiva(buildingId, `vita_${coll}_${docId}_${quando}`, {
     destinatari: ok, esclusi,
@@ -422,7 +438,7 @@ async function rateDiUnCondominio(e) {
       oggetto, info: { tipo: 'promemoria-auto', recordId: r.id }, orario: false, riprendi: true,
       messaggi: [{ id: String(r.condominoId), nome: c.nome || '', email: String(c.email).trim(), oggetto,
         html: pagina(edificio, 'Promemoria rata', `<p style="font-size:15px;line-height:1.55;margin:0 0 10px">Ciao ${escHtml(c.nome || '')}, ti ricordiamo la rata di <strong>${escHtml(euro(r.importo))}</strong> prevista per il <strong>${escHtml(dataIt(r.data))}</strong>.</p>`
-          + (r.descrizione ? `<p style="font-size:14px;color:#636363;margin:0 0 10px">${escHtml(r.descrizione)}</p>` : '')
+          // (niente descrizione della rata: la scrive anche chi non può mandare email a nome del condominio)
           + '<p style="font-size:14px;color:#636363;margin:0">Se l\'hai già versata, non serve fare nulla: l\'amministratore la registrerà.</p>'),
         testo: `${edificio}\n\nCiao ${c.nome || ''}, ti ricordiamo la rata di ${euro(r.importo)} prevista per il ${dataIt(r.data)}.\nSe l'hai già versata, non serve fare nulla.\n\n${SITO}` }],
     });

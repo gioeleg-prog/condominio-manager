@@ -10,7 +10,7 @@ rules_version = '2';
 //  Audit 2026-09: prima chiunque appartenesse all'edificio, anche un
 //  'member' di sola lettura, poteva caricare e CANCELLARE qualunque
 //  allegato (compresi i PDF dei verbali), di qualunque tipo. Ora:
-//  - lettura: chi appartiene all'edificio (invariato);
+//  - lettura: chi appartiene all'edificio (l'elenco dei file solo gli amministratori);
 //  - scrittura: superAdmin, adminEdificio ed editor del proprio edificio;
 //    un file già caricato non si sostituisce mai (audit 2026-12-26);
 //  - cancellazione: gli amministratori; l'editor solo gli allegati delle
@@ -60,7 +60,9 @@ service firebase.storage {
     // e di MIME_ALLEGATI in js/sezioni/allegati.js: le tre copie vanno cambiate insieme
     // (le allinea un test di qa/unit.spec.js).
     match /buildings/{buildingId}/allegati/{fileName} {
-      allow read: if inBuilding(buildingId);
+      allow get: if inBuilding(buildingId);
+      // L'elenco dei file (anche quelli non più collegati a una scheda) solo agli amministratori.
+      allow list: if isAdmin(buildingId);
       // resource == null: caricare di nuovo lo stesso percorso è ancora "create". Niente "update": il segno
       // non si aggiunge dopo, altrimenti l'editor lo metterebbe sul file di un verbale per cancellarlo.
       allow create: if canWrite(buildingId) && resource == null &&

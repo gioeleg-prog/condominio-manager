@@ -24,6 +24,8 @@ const { REGIONI_CALLABLE } = require('./regioni');
 const { posta: { emailValida } } = require('./notifiche');
 
 const db = () => getFirestore();
+// Al massimo tante modifiche del proprio profilo in un'ora (ognuna lascia una voce nel registro del condominio).
+const MODIFICHE_ORA = 20;
 
 // Testo di una riga: senza caratteri di controllo né spazi ai lati.
 const riga = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
@@ -95,6 +97,7 @@ exports.mioProfilo = onCall({ region: REGIONI_CALLABLE }, async (request) => {
   const ref = (await mioRecord(request)).ref;
   const contattiRef = ref.parent.parent.collection('contatti').doc(ref.id);
   const richiestaRef = db().collection('richiesteEmail').doc(uid);
+  const limiteRef = db().collection('limitiProfilo').doc(uid);
   const mod = modificheValide(request.data?.modifiche || {});
   const emailAccesso = String(request.auth.token.email || '').toLowerCase();
   // Versione di un documento (ADV-FUNC-040): millisecondi dell'ultima modifica e chi l'ha fatta.
@@ -102,13 +105,17 @@ exports.mioProfilo = onCall({ region: REGIONI_CALLABLE }, async (request) => {
   let prima = null;
 
   await db().runTransaction(async (tx) => {
-    const [m, c] = await Promise.all([tx.get(ref), tx.get(contattiRef)]);
+    const modifica = Object.keys(mod).length > 0;
+    const [m, c, l] = await Promise.all([tx.get(ref), tx.get(contattiRef), modifica ? tx.get(limiteRef) : null]);
+    const recenti = modifica ? (l.data()?.voci || []).filter((t) => t > Date.now() - 3600e3) : [];
+    if (recenti.length >= MODIFICHE_ORA) throw new HttpsError('resource-exhausted', 'Hai già cambiato il profilo molte volte: riprova fra un\'ora.');
     prima = { members: versione(m), contatti: versione(c) };   // com'erano prima di questa scrittura
     const rec = m.data();
     if ('nome' in mod && mod.nome !== riga(rec.nome)) {
       throw new HttpsError('invalid-argument', "Il nome e cognome li modifica solo l'amministratore del condominio.");
     }
     const firma = { _updatedBy: uid, _updatedAt: FieldValue.serverTimestamp() };
+    if (modifica) tx.set(limiteRef, { voci: [...recenti, Date.now()] });
     const delMembro = {};
     for (const k of ['username', 'emailNotifiche', 'whatsappNotifiche']) {
       if (!(k in mod)) continue;

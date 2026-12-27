@@ -350,7 +350,7 @@ function renderImpostazioni() {
         const _speseImpD = state.spese.filter(s => !s.edificioId || s.edificioId === state.edificioAttivo); const nSpese = _speseImpD.filter(s=>s.split?.some(x=>x.id===c.id)).length;
         const disabledOn = c.disabledOn ? new Date(c.disabledOn).toLocaleDateString('it-IT') : '—';
         return `<div class="utente-card disabled">
-          <div class="disabled-banner">${ico('disabilita')} Disabilitato il ${disabledOn}${c.disabledNote ? ' · ' + esc(c.disabledNote) : ''}</div>
+          <div class="disabled-banner">${ico('disabilita')} Disabilitato il ${disabledOn}${[c.disabledNote, c.notaRiservata].filter(Boolean).map(n => ' · ' + esc(n)).join('')}</div>
           <div class="uc-head">
             <div class="avatar-lg" style="${avatarStyle(c.color)}">${initials(c.nome)}</div>
             <div style="flex:1;min-width:0">
@@ -378,6 +378,7 @@ function renderImpostazioni() {
 
     ${canUserAdmin(state.user) ? renderSezioneEmail() : ''}
     ${canUserAdmin(state.user) ? renderSezioneWhatsApp() : ''}
+    ${canUserAdmin(state.user) ? renderSezioneFondoCassa() : ''}
     ${canUserAdmin(state.user) ? renderSezioneMillesimi() : ''}
     ${canUserAdmin(state.user) ? renderSezioneAffitti() : ''}
 
@@ -765,6 +766,7 @@ function renderModalCategoria(d) {
 function bindAzioniImpostazioni() {
   bindSezioneEmail();
   bindSezioneWhatsApp();
+  bindSezioneFondoCassa();
   bindSezioneMillesimi();
   bindSezioneAffitti();
   // Gestione edifici

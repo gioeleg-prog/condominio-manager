@@ -13,6 +13,9 @@
   /* I colori dei dati (barre, importi, etichette) restano anche se il browser toglie gli sfondi. */
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
+  /* Riquadri che sul telefono si disegnano solo quando si vedono: in stampa tutti. */
+  .dash > * { content-visibility: visible !important; }
+
   /* Navigazione, comandi e cose sovrapposte */
   .sidebar, .sidebar-overlay, .topbar, .bottom-nav, .mobile-profile-menu,
   button, .btn, a.btn, select, .btn-guida, .tema-switch,

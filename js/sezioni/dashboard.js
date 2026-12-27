@@ -110,6 +110,8 @@ function renderDashboard() {
     .filter(s => importoNum(s.consuntivo)===0 && importoNum(s.preventivo)>0)
     .reduce((a, s) => a + parseFloat(s.preventivo), 0);
 
+  const fondo = fondoCassaMinimo();
+  let meseSottoFondo = fondo && speseArretrateAperte > 0 && saldo - speseArretrateAperte < fondo ? meseCurr : null;
   let meseZero = speseArretrateAperte > 0 && (saldo - speseArretrateAperte) <= 0 ? meseCurr : null;
   let saldoSim = saldoInizio - speseArretrateAperte;
   let minBalFinestra = saldoSim;
@@ -123,6 +125,7 @@ function renderDashboard() {
     saldoSim += incPrevistiMese - forecastMese;
     if (saldoSim < minBalFinestra) minBalFinestra = saldoSim;
     if (saldoSim <= 0 && meseZero === null) meseZero = m;
+    if (fondo && saldoSim < fondo && meseSottoFondo === null) meseSottoFondo = m;
   }
   const mesiFinestraEffettivi = Math.max(0, meseFineSim - meseInizioSim + 1);
 
@@ -139,6 +142,8 @@ function renderDashboard() {
   // Alert status e messaggio — stessa impostazione chiara/esplicita del box "Piano rate" in Entrate/Quote
   const alertStatus = saldoInizio < 0 ? 'critical' : meseZero !== null ? 'warn' : 'ok';
   const meseZeroLabel = isAnnoCorrenteDash && meseZero === meseCurr ? 'già questo mese' : 'entro ' + nomiMesi[meseZero] + (isAnnoFuturoDash ? ' ' + anno : '');
+  const avvisoFondo = isAnnoPassatoDash ? '' : avvisoFondoCassa({ cassa: saldoInizio, minimoPrevisto: minBalFinestra, stimata: isAnnoFuturoDash,
+    quando: meseSottoFondo === null ? '' : isAnnoCorrenteDash && meseSottoFondo === meseCurr ? 'già questo mese' : 'entro ' + nomiMesi[meseSottoFondo] + (isAnnoFuturoDash ? ' ' + anno : '') });
   const alertMsg = isAnnoFuturoDash
     // Anno futuro: si valutano i primi mesi dell'anno a partire dal saldo stimato.
     ? (saldoInizio < 0
@@ -179,7 +184,7 @@ function renderDashboard() {
   const dashVitaCount = (tot) => tot ? ` <span class="badge badge-blue" style="padding:1px 7px;font-size:11px;vertical-align:middle">${tot}</span>` : '';
 
   return `
-  <div>
+  <div class="dash">
     <div class="page-header">
       <div>
         <div class="page-title">Dashboard ${btnGuida()}</div>
@@ -309,6 +314,7 @@ function renderDashboard() {
     <div class="cf-zero-warn ${alertStatus}" style="margin-bottom:1.25rem">
       ${alertMsg}
     </div>
+    ${avvisoFondo}
 
     <!-- CASHFLOW CHART -->
     ${graficoCassaMensile(cfCumul, { titolo: 'Entrate e uscite mese per mese · ' + anno, sottotitolo: 'Tocca o passa su un mese per i valori; le parti più tenui sono previsioni.' })}
@@ -323,8 +329,8 @@ function renderDashboard() {
           // Mesi futuri con dati reali (es. spese ricorrenti) mostrano stato reale
           const hasRealData = cf.incassi>0 || cf.cons>0 || cf.incPrevis>0 || cf.prevForecast>0;
           const isTrulyFuture = cf.isFuture && !hasRealData;
-          let cls = isTrulyFuture ? 'future' : sM > 0 ? (sM < spesaMensileMedia*0.5 ? 'warning' : 'positive') : sM < 0 ? 'negative' : 'warning';
-          const emoji = isTrulyFuture ? '?' : sM > 0 ? (sM < spesaMensileMedia*0.5 ? '⚠' : '✓') : '✗';
+          let cls = isTrulyFuture ? 'future' : sM > 0 ? (sM < (fondo || spesaMensileMedia*0.5) ? 'warning' : 'positive') : sM < 0 ? 'negative' : 'warning';
+          const emoji = isTrulyFuture ? '?' : sM > 0 ? (sM < (fondo || spesaMensileMedia*0.5) ? '⚠' : '✓') : '✗';
           return `<div class="runway-month">
             <div class="runway-dot ${cls}" title="${cf.mese}: ${fmt(sM)}">${emoji}</div>
             <div class="runway-month-label">${cf.mese}</div>

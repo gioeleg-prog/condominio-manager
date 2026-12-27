@@ -14,8 +14,8 @@
 
 const PRIVACY_BOZZA = `## Chi tratta i dati
 **Titolare del trattamento:** [denominazione del condominio / dell'amministratore, indirizzo, codice fiscale].
-**Contatto per la privacy:** gioele.g@gmail.com.
-**Gestore dell'applicazione (responsabile del trattamento):** Gioele G. (gioele.g@gmail.com), che fornisce il servizio "Condominio Manager" su incarico del titolare.
+**Contatto per la privacy:** notifichecondominio@gmail.com.
+**Gestore dell'applicazione (responsabile del trattamento):** Gioele G. (notifichecondominio@gmail.com), che fornisce il servizio "Condominio Manager" su incarico del titolare.
 
 ## Quali dati trattiamo
 - **Anagrafici e di contatto:** nome e cognome, appartamento, email, numero di cellulare (facoltativo), nickname.
@@ -44,7 +44,7 @@ L'accettazione di questa informativa al primo accesso è una **presa visione**, 
 [Indicare i tempi: per esempio, i dati contabili per il periodo previsto dalla legge; i dati di chi lascia il condominio fino a quando servono per i rendiconti degli anni in cui ha partecipato; i registri tecnici per x mesi.] Chi viene archiviato non può più accedere, ma i suoi movimenti restano nello storico contabile. Le copie di sicurezza dei file allegati si conservano per 90 giorni dopo la cancellazione del file dall'applicazione.
 
 ## I tuoi diritti
-Puoi chiedere al titolare l'accesso ai tuoi dati, la rettifica, la cancellazione (nei limiti degli obblighi di conservazione), la limitazione, l'opposizione al trattamento fondato sul legittimo interesse e la portabilità. Alcuni dati (nickname, cellulare, preferenze di email e WhatsApp, email di accesso) li correggi da solo da "Il mio profilo". Per le altre richieste scrivi a gioele.g@gmail.com.
+Puoi chiedere al titolare l'accesso ai tuoi dati, la rettifica, la cancellazione (nei limiti degli obblighi di conservazione), la limitazione, l'opposizione al trattamento fondato sul legittimo interesse e la portabilità. Alcuni dati (nickname, cellulare, preferenze di email e WhatsApp, email di accesso) li correggi da solo da "Il mio profilo". Per le altre richieste scrivi a notifichecondominio@gmail.com.
 
 Hai inoltre diritto di proporre reclamo al Garante per la protezione dei dati personali (www.garanteprivacy.it).
 

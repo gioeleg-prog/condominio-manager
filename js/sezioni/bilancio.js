@@ -110,6 +110,8 @@ function renderBilancio() {
   const saldoInizioSim = isAnnoFuturoBil ? stimaInizioBil.stimato : saldo;
   // Prima riga della tabella mese per mese: riporto reale, o saldo stimato per un anno futuro.
   const saldoInizioRiga = isAnnoFuturoBil ? saldoInizioSim : saldoRiporto;
+  const fondo = fondoCassaMinimo();
+  let meseSottoFondo = fondo && speseArretrateAperteBil > 0 && saldo - speseArretrateAperteBil < fondo ? meseCurr : null;
   let meseZero = speseArretrateAperteBil > 0 && (saldo - speseArretrateAperteBil) <= 0 ? meseCurr : null;
   let saldoSim = saldoInizioSim - speseArretrateAperteBil;
   let minBalAnno = saldoSim;
@@ -120,6 +122,7 @@ function renderBilancio() {
     saldoSim += cfMensile[m].incPrevis - cfMensile[m].prevForecast;
     if (saldoSim < minBalAnno) minBalAnno = saldoSim;
     if (saldoSim <= 0 && meseZero === null) meseZero = m;
+    if (fondo && saldoSim < fondo && meseSottoFondo === null) meseSottoFondo = m;
   }
 
   // Runway coerente con la stessa simulazione: se il saldo non scende mai sotto zero da qui a
@@ -228,6 +231,8 @@ function renderBilancio() {
     </div>
 
     <div class="cf-zero-warn ${alertStatus}" style="margin-bottom:1rem">${alertMsg}</div>
+    ${isAnnoPassatoBil ? '' : avvisoFondoCassa({ cassa: saldoInizioSim, minimoPrevisto: minBalAnno, stimata: isAnnoFuturoBil,
+      quando: meseSottoFondo === null ? '' : isCurrYear && meseSottoFondo === meseCurr ? 'già questo mese' : 'entro ' + nomiMesi[meseSottoFondo] + (isCurrYear ? '' : ' ' + anno) })}
     ${isAnnoPassatoBil && (speseOnlyPrev.length || entratePrevis.length) ? `
     <div class="cf-zero-warn warn" style="margin-bottom:1rem">📌 Nel ${anno}, ormai chiuso, sono rimasti aperti
       ${speseOnlyPrev.length ? speseOnlyPrev.length + (speseOnlyPrev.length === 1 ? ' spesa' : ' spese') + ' con solo preventivo (' + fmt(totPrevForecast) + ')' : ''}${speseOnlyPrev.length && entratePrevis.length ? ' e ' : ''}${entratePrevis.length ? entratePrevis.length + (entratePrevis.length === 1 ? ' versamento previsto' : ' versamenti previsti') + ' mai validati (' + fmt(totEntratePrevis) + ')' : ''}.
@@ -345,8 +350,8 @@ function renderBilancio() {
       <div style="font-size:12px;color:var(--text2);margin-bottom:.875rem">Proiezione basata sulla media storica per i mesi futuri</div>
       <div class="runway-months">
         ${cfCumul.map(cf=>{
-          let cls = cf.isForecast ? 'future' : cf.cumul>0 ? (cf.cumul<mediaUscite*0.5?'warning':'positive') : 'negative';
-          const ico = cf.isForecast ? '?' : cf.cumul>0 ? (cf.cumul<mediaUscite*0.5?'⚠':'✓') : '✗';
+          let cls = cf.isForecast ? 'future' : cf.cumul>0 ? (cf.cumul<(fondo||mediaUscite*0.5)?'warning':'positive') : 'negative';
+          const ico = cf.isForecast ? '?' : cf.cumul>0 ? (cf.cumul<(fondo||mediaUscite*0.5)?'⚠':'✓') : '✗';
           return `<div class="runway-month">
             <div class="runway-dot ${cls}" title="${cf.mese}: ${fmt(cf.cumul)}">${ico}</div>
             <div class="runway-month-label">${cf.mese}</div>
