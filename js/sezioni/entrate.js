@@ -433,24 +433,30 @@ function renderModalEntrata(d) {
   </div>`;
 }
 
-// Di chi è il rosso di cassa con cui parte il piano (decisione del 2026-12-26): di chi ha versato
-// meno delle sue quote, in proporzione all'arretrato; chi è in regola non paga per gli altri.
+// Versato meno quote di un condomino alla partenza del piano (positivo = ha versato di più).
 // Stessi movimenti del saldo di partenza: reali fino all'anno del piano (compreso, se è in corso);
 // per un anno futuro anche spese ancora aperte e versamenti previsti degli anni in mezzo.
-// Restituisce Map id -> importo; quel che resta fuori non ha un intestatario.
-function debitoCassaPerCondomino(debito, anno, nAttivi) {
-  const quote = new Map();
-  if (!(debito > 0)) return quote;
+function saldoPerPiano(condId, anno, nAttivi) {
   const annoOggi = new Date().getFullYear();
   const futuro = anno > annoOggi;
   const edOk = (r) => !r.edificioId || r.edificioId === state.edificioAttivo;
   const inMezzo = (d) => annoDi(d) >= annoOggi && annoDi(d) < anno;
+  let saldo = riportoCondomino(condId, (d) => futuro ? annoDi(d) < anno : annoDi(d) <= anno, nAttivi);
+  if (futuro) {
+    saldo += state.entrate.filter(e => edOk(e) && e.previsionale && e.condominoId === condId && inMezzo(e.data)).reduce((a, e) => a + importoNum(e.importo), 0)
+           - state.spese.filter(s => edOk(s) && inMezzo(s.data) && !(importoNum(s.consuntivo) > 0)).reduce((a, s) => a + quotaSuSpesa(s, condId, importoNum(s.preventivo), nAttivi), 0);
+  }
+  return saldo;
+}
+// Di chi è il rosso di cassa con cui parte il piano (decisione del 2026-12-26): di chi ha versato
+// meno delle sue quote, in proporzione all'arretrato; chi è in regola non paga per gli altri.
+// Restituisce Map id -> importo; quel che resta fuori non ha un intestatario.
+// attese: rate già chieste e ancora da incassare (Map id -> importo): coprono già una parte dell'arretrato.
+function debitoCassaPerCondomino(debito, anno, nAttivi, attese = new Map()) {
+  const quote = new Map();
+  if (!(debito > 0)) return quote;
   const arretrati = state.condomini.filter(c => c.edificioId === state.edificioAttivo && !c.superAdmin).map(c => {
-    let saldo = riportoCondomino(c.id, (d) => futuro ? annoDi(d) < anno : annoDi(d) <= anno, nAttivi);
-    if (futuro) {
-      saldo += state.entrate.filter(e => edOk(e) && e.previsionale && e.condominoId === c.id && inMezzo(e.data)).reduce((a, e) => a + importoNum(e.importo), 0)
-             - state.spese.filter(s => edOk(s) && inMezzo(s.data) && !(importoNum(s.consuntivo) > 0)).reduce((a, s) => a + quotaSuSpesa(s, c.id, importoNum(s.preventivo), nAttivi), 0);
-    }
+    const saldo = saldoPerPiano(c.id, anno, nAttivi) + (attese.get(c.id) || 0);
     return { id: c.id, arretrato: Math.max(0, -saldo) };
   }).filter(x => x.arretrato >= 0.005);
   const tot = arretrati.reduce((a, x) => a + x.arretrato, 0);
@@ -490,21 +496,55 @@ function calcolaPianoRate(anno, nRate = 3) {
   saldoPartenza += entrateRealizzateAnno.reduce((a,e)=>a+importoNum(e.importo),0)
                  - speseRealizzateAnno.reduce((a,s)=>a+importoNum(s.consuntivo),0);
   saldoPartenza = Math.round(saldoPartenza*100)/100;
+
+  // Rate di questo piano già create e ancora da incassare che il ricalcolo NON tocca (audit 2026-12-26):
+  // quelle con un numero di rata che qualcuno ha già pagato, e quelle scadute di chi è uscito, dovute quando
+  // c'era. Sono soldi già chiesti: contano come incasso atteso, così nessuno li paga due volte.
+  const uscito = (c) => !!c.disabled || uscitaArrivata(c);
+  const delPiano = allEntrate.filter(e => e.pianoRataAuto && e.pianoAnno === anno);
+  const numeriPagati = new Set(delPiano.filter(e => !e.previsionale).map(e => e.pianoRataN));
+  const tenute = delPiano.filter(e => {
+    if (!e.previsionale || !(importoNum(e.importo) > 0)) return false;
+    const c = state.condomini.find(x => x.id === e.condominoId && x.edificioId === edId);
+    if (!c || !attivoAllaData(c, e.data)) return false; // scadenza in un giorno in cui non c'è: si ricalcola
+    return numeriPagati.has(e.pianoRataN) || uscito(c);
+  });
+  const idTenute = tenute.map(e => e.id);
+  const attese = new Map();
+  tenute.forEach(e => attese.set(e.condominoId, (attese.get(e.condominoId) || 0) + importoNum(e.importo)));
+  const totAttese = Math.round(tenute.reduce((a, e) => a + importoNum(e.importo), 0) * 100) / 100;
+  // Da sapere, senza effetto sul calcolo: spese degli anni chiusi mai consuntivate (per un anno futuro sono
+  // già nel saldo stimato) e versamenti previsti inseriti a mano per l'anno del piano.
+  const somma = (l, k) => ({ n: l.length, importo: Math.round(l.reduce((a, x) => a + importoNum(x[k]), 0) * 100) / 100 });
+  const annoCorrente = oggi.getFullYear();
+  const avvisi = {
+    speseAnniChiusi: somma(allSpese.filter(s => annoDi(s.data) < annoCorrente && !(importoNum(s.consuntivo) > 0) && importoNum(s.preventivo) > 0), 'preventivo'),
+    rateAMano: somma(allEntrate.filter(e => e.previsionale && !e.pianoRataAuto && annoDi(e.data) === anno && importoNum(e.importo) > 0), 'importo'),
+    tenute: { n: tenute.length, importo: totAttese },
+  };
   // Cassa già in rosso (decisione del 2026-12-26): il debito si aggiunge UNA volta sola, alla prima
   // rata, e si mostra a parte. Le rate per le spese si calcolano come se la cassa partisse da zero:
   // prima il ribilanciamento sommava il debito a ogni tentativo, fino a sei volte.
   // Sotto 1 € è solo l'arrotondamento delle rate: non si chiede nulla.
-  const debitoPartenza = saldoPartenza <= -1 ? -saldoPartenza : 0;
-  const cassaIniziale = Math.max(0, saldoPartenza);
+  const saldoUtile = Math.round((saldoPartenza + totAttese) * 100) / 100;
+  const debitoPartenza = saldoUtile <= -1 ? -saldoUtile : 0;
 
   // ── 2. Data della prima rata: 1° gennaio, o oggi se l'anno è già iniziato ──
   const gennaio1 = new Date(anno, 0, 1);
-  const dataRata1 = gennaio1 > oggi ? gennaio1 : new Date(oggi);
-  const forzataOggi = dataRata1.getTime() !== gennaio1.getTime();
+  const inizio = gennaio1 > oggi ? gennaio1 : new Date(oggi);
+  let dataRata1 = inizio;
+  const forzataOggi = inizio.getTime() !== gennaio1.getTime();
+  // Cassa con cui si parte: compresi gli incassi attesi già scaduti. Quelli futuri entrano alla loro data.
+  const attesiFuturi = tenute.map(e => { const [a, m, g] = String(e.data).slice(0, 10).split('-').map(Number); return { data: new Date(a, m - 1, g), importo: importoNum(e.importo) }; }).filter(x => x.data > inizio);
+  const totFuturi = attesiFuturi.reduce((a, x) => a + x.importo, 0);
+  const inTempo = saldoUtile - totFuturi >= 0;
+  const cassaIniziale = Math.max(0, inTempo ? saldoUtile - totFuturi : saldoUtile);
+  const incassiAttesi = inTempo ? attesiFuturi : [];
 
   // ── 3. Condomini attivi e timeline delle uscite previste (solo preventivo, non consuntivate) ──
-  const condominiAttivi = state.condomini.filter(c=>c.edificioId===edId && !c.disabled && !c.superAdmin);
-  const nAttivi = condominiAttivi.length || 1;
+  // Attivo si decide dalle date, non dal giorno in cui la vendita viene registrata (audit 2026-12-26).
+  const tuttiEdificio = state.condomini.filter(c=>c.edificioId===edId && !c.superAdmin);
+  const nAttivi = tuttiEdificio.filter(c => !uscito(c)).length || 1;
 
   const speseAperte = allSpese
     .filter(s => annoDi(s.data)===anno)
@@ -515,15 +555,18 @@ function calcolaPianoRate(anno, nRate = 3) {
     // in Italia: una spesa del 31 finiva nel grafico del mese dopo).
     const [ya, ma, ga] = String(s.data).split('-').map(Number);
     let d = new Date(ya, ma - 1, ga);
-    if (d < dataRata1) d = new Date(dataRata1); // spesa scaduta e non ancora pagata → rischio da subito
+    if (d < inizio) d = new Date(inizio); // spesa scaduta e non ancora pagata → rischio da subito
     return { data:d, importo:parseFloat(s.preventivo) };
   }).sort((a,b)=>a.data-b.data);
 
   const totDaRaccogliere = Math.round(uscite.reduce((a,u)=>a+u.importo,0)*100)/100;
 
-  if (totDaRaccogliere <= 0 && debitoPartenza) nRate = 1; // nessuna spesa: basta una rata per il rosso
+  // Quanto chiedono le rate: le spese ancora aperte meno i soldi già in cassa e quelli già chiesti
+  // (decisione del 2026-12-27: con 1.000 € in cassa e 1.200 € di spese si chiedono 200 €).
+  const daChiedere = Math.round(Math.max(0, totDaRaccogliere - cassaIniziale - incassiAttesi.reduce((a, x) => a + x.importo, 0)) * 100) / 100;
+  if (daChiedere <= 0 && debitoPartenza) nRate = 1; // nessuna spesa: basta una rata per il rosso
   if (totDaRaccogliere <= 0 && !debitoPartenza) {
-    return { coperto:true, motivoCoperto:'nessuna_spesa', annoPassato:false, saldoPartenza, totDaRaccogliere:0, rate:[], nAttivi, margineGiorni:MARGINE_GIORNI, forzataOggi, dataRata1 };
+    return { avvisi, idTenute, coperto:true, motivoCoperto:'nessuna_spesa', annoPassato:false, saldoPartenza, totDaRaccogliere:0, rate:[], nAttivi, margineGiorni:MARGINE_GIORNI, forzataOggi, dataRata1 };
   }
 
   // ── 4. Simulatore di cassa: dato un elenco di rate {data, importo}, calcola saldo minimo e prima data di rottura ──
@@ -532,6 +575,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   function simula(rateArr) {
     const eventi = [
       ...rateArr.map(r => ({ data:r.data, delta: r.importo, entrata:true })),
+      ...incassiAttesi.map(x => ({ data:x.data, delta: x.importo, entrata:true })),
       ...uscite.map(u => ({ data:u.data, delta: -u.importo, entrata:false })),
     ].sort((a,b) => a.data - b.data || (a.entrata ? -1 : 1)); // a parità di data, le entrate prima delle uscite
     let bal = cassaIniziale, minBal = bal, dataRottura = null;
@@ -547,51 +591,83 @@ function calcolaPianoRate(anno, nRate = 3) {
   //       andare sotto zero? Allora non serve proporre NESSUNA nuova rata, anche se ci sono
   //       spese previsionali > 0 (es. saldo 2568€, spese previste 2211€ → coperto). ──
   const testSenzaRate = simula([]);
-  if (!debitoPartenza && testSenzaRate.minBal >= -0.005) {
+  if (!debitoPartenza && (testSenzaRate.minBal >= -0.005 || daChiedere < 0.01)) {
     return {
-      coperto:true, motivoCoperto:'saldo_sufficiente', annoPassato:false,
+      avvisi, idTenute, coperto:true, motivoCoperto:'saldo_sufficiente', annoPassato:false,
       saldoPartenza, totDaRaccogliere, rate:[], nAttivi, margineGiorni:MARGINE_GIORNI,
       forzataOggi, dataRata1, saldoMinimoPrevisto: Math.round(testSenzaRate.minBal*100)/100,
     };
   }
 
+  // Rate che restano: tre in tutto, meno quelle già pagate da qualcuno, con numeri mai pagati (così una rata
+  // pagata non "assorbe" la differenza). Mai rate dopo il 31/12: se manca il tempo, ce ne sono meno.
+  if (numeriPagati.size) {
+    nRate = Math.max(1, nRate - numeriPagati.size);
+    // La prima si chiede quando serve, non per forza oggi: le precedenti sono già state pagate. Resta la data
+    // già annunciata se c'è tempo; altrimenti le rate si distribuiscono fino a prima che manchino i soldi.
+    if (!debitoPartenza && testSenzaRate.dataRottura) {
+      const giorno = 86400000;
+      const serve = Math.min(testSenzaRate.dataRottura.getTime() - MARGINE_GIORNI * giorno, new Date(anno, 10, 30).getTime());
+      const passo = Math.floor((serve - inizio) / giorno / nRate);
+      const annunciate = delPiano.filter(e => e.previsionale && !idTenute.includes(e.id) && importoNum(e.importo) > 0)
+        .map(e => { const [a, m, g] = String(e.data).slice(0, 10).split('-').map(Number); return new Date(a, m - 1, g).getTime(); });
+      const prima = annunciate.length ? Math.min(...annunciate) : 0;
+      if (prima >= inizio && prima <= serve - MIN_GIORNI_TRA_RATE * (nRate - 1) * giorno) dataRata1 = new Date(prima);
+      else if (passo >= MIN_GIORNI_TRA_RATE) { dataRata1 = new Date(inizio); dataRata1.setDate(dataRata1.getDate() + passo); }
+    }
+  }
+  const giorniRimasti = Math.round((new Date(anno, 11, 31) - dataRata1) / 86400000);
+  nRate = Math.min(nRate, 1 + Math.floor(giorniRimasti / MIN_GIORNI_TRA_RATE));
+  const numeri = [];
+  for (let k = 1; numeri.length < nRate; k++) if (!numeriPagati.has(k)) numeri.push(k);
+
   // ── 6. Quota di ciascun condomino sul totale da raccogliere (rispetta gli split % definiti sulle spese, stessa logica usata altrove nell'app) ──
   const quotaCondomino = {};
-  condominiAttivi.forEach(c => quotaCondomino[c.id] = 0);
-  speseAperte.forEach(s => {
-    const ref = importoNum(s.preventivo);
-    if (!ref) return;
-    condominiAttivi.forEach(c => { quotaCondomino[c.id] += quotaSuSpesa(s, c.id, ref, nAttivi); });
-  });
+  const quoteSu = (spese, c) => spese.reduce((a, s) => a + quotaSuSpesa(s, c.id, importoNum(s.preventivo), nAttivi), 0);
+  tuttiEdificio.forEach(c => quotaCondomino[c.id] = quoteSu(speseAperte, c));
 
   // Lavori straordinari con delibera (dal 2027): la quota resta a chi c'era alla data della delibera,
   // su TUTTE le rate, anche quelle con scadenza dopo la sua uscita (non si divide per periodo).
   const quotaDelibera = {};
-  condominiAttivi.forEach(c => quotaDelibera[c.id] = 0);
-  speseAperte.filter(s => deliberaDellaSpesa(s)).forEach(s => {
-    const ref = importoNum(s.preventivo);
-    if (!ref) return;
-    condominiAttivi.forEach(c => { quotaDelibera[c.id] += quotaSuSpesa(s, c.id, ref, nAttivi); });
+  const speseDelibera = speseAperte.filter(s => deliberaDellaSpesa(s));
+  tuttiEdificio.forEach(c => quotaDelibera[c.id] = quoteSu(speseDelibera, c));
+  // Chi riceve rate: chi c'è ancora, più chi è uscito ma ha una parte di un lavoro deliberato quando era
+  // proprietario (decisione del 2026-12-27). A chi è uscito il piano chiede solo quella.
+  const condominiAttivi = tuttiEdificio.filter(c => !uscito(c) || quotaDelibera[c.id] >= 0.005);
+
+  // Dalle quote sulle spese a quanto manca davvero: chi ha già versato di più chiede meno, chi è in arretrato di
+  // più; il totale è sempre "daChiedere". Con la cassa in rosso l'arretrato è già a parte, sulla prima rata.
+  // Di chi è uscito conta quel che ha già versato in più (es. la rata di un lavoro deliberato), non i vecchi arretrati:
+  // quelli restano suoi e non si caricano sul piano (D1).
+  const manca = {};
+  let totManca = Math.max(0, totDaRaccogliere - tuttiEdificio.reduce((a, c) => a + quotaCondomino[c.id], 0));
+  tuttiEdificio.forEach(c => {
+    const saldo = debitoPartenza ? 0 : saldoPerPiano(c.id, anno, nAttivi);
+    const giaDato = uscito(c) ? Math.max(0, saldo) + (attese.get(c.id) || 0) : debitoPartenza ? 0 : saldo + (attese.get(c.id) || 0);
+    manca[c.id] = Math.max(0, quotaCondomino[c.id] - giaDato);
+    totManca += manca[c.id];
   });
+  tuttiEdificio.forEach(c => {
+    const nuova = totManca > 0 ? manca[c.id] * daChiedere / totManca : totDaRaccogliere > 0 ? quotaCondomino[c.id] * daChiedere / totDaRaccogliere : 0;
+    quotaDelibera[c.id] = quotaCondomino[c.id] > 0 ? quotaDelibera[c.id] * nuova / quotaCondomino[c.id] : 0;
+    quotaCondomino[c.id] = nuova;
+  });
+  const quotaPersa = {}; // di chi è uscito, sulle spese senza delibera: segnalata, non chiesta dal piano
+  tuttiEdificio.filter(uscito).forEach(c => { quotaPersa[c.id] = quotaCondomino[c.id] - quotaDelibera[c.id]; quotaCondomino[c.id] = quotaDelibera[c.id]; });
 
   // Quote che restano a chi non è attivo (uscito, archiviato): decisione D1, restano sue e il
   // piano le segnala senza addebitarle a nessun altro. Quel che non ha un intestatario
   // (ripartizione incompleta, condomino eliminato) non compare per nome.
-  const idAttivi = new Set(condominiAttivi.map(c => c.id));
-  const quotaNonAttivi = state.condomini
-    .filter(c => c.edificioId===edId && !c.superAdmin && !idAttivi.has(c.id))
-    .map(c => {
-      let q = 0;
-      speseAperte.forEach(s => { const ref = importoNum(s.preventivo); if (ref) q += quotaSuSpesa(s, c.id, ref, nAttivi); });
-      return { id:c.id, nome:c.nome, quota:q };
-    });
+  const idUsciti = new Set(tuttiEdificio.filter(uscito).map(c => c.id));
+  const quotaNonAttivi = tuttiEdificio.filter(uscito).map(c => ({ id:c.id, nome:c.nome, quota:quotaPersa[c.id] }));
   // Rate previste già a carico di chi non è attivo: restano sue, il ricalcolo non le toglie.
-  const rateUscitiEsistenti = allEntrate.filter(e => e.previsionale && e.pianoRataAuto && e.pianoAnno===anno && !idAttivi.has(e.condominoId));
+  const rateUscitiEsistenti = allEntrate.filter(e => e.previsionale && e.pianoRataAuto && e.pianoAnno===anno && importoNum(e.importo)>0 && (idUsciti.has(e.condominoId) || !tuttiEdificio.some(c => c.id===e.condominoId)));
 
   // ── 7. Posizionamento greedy delle rate: la 1a è fissa, le successive si piazzano
   //       MARGINE_GIORNI prima del primo rischio di rottura previsto ──
-  const importoBase = Math.round(totDaRaccogliere / nRate * 100) / 100;
-  const rate = [{ n:1, data:new Date(dataRata1), importo:importoBase }];
+  // I centesimi che avanzano dalla divisione vanno sulla prima, così il totale torna esatto.
+  const importoBase = Math.floor(Math.round(daChiedere * 100) / nRate) / 100;
+  const rate = [{ n:numeri[0], data:new Date(dataRata1), importo:Math.round((daChiedere - importoBase * (nRate - 1)) * 100) / 100 }];
 
   for (let i = 2; i <= nRate; i++) {
     const test = simula(rate);
@@ -614,7 +690,7 @@ function calcolaPianoRate(anno, nRate = 3) {
     // ma solo se rispettarlo non violerebbe la spaziatura minima appena imposta sopra.
     const capMax = new Date(anno, 10, 30);
     if (prossima > capMax) prossima = (minSucc > capMax) ? minSucc : capMax;
-    rate.push({ n:i, data:prossima, importo:importoBase });
+    rate.push({ n:numeri[i-1], data:prossima, importo:importoBase });
   }
 
   // Una sola grossa spesa a fine anno: la 2a rata cade a ridosso del rischio e la 3a, per la
@@ -643,7 +719,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   //       rata e riduci le successive, così il totale complessivo resta invariato ──
   let esito = simula(rate);
   let tentativi = 0;
-  while (esito.minBal < 0 && tentativi < 6 && nRate > 1) {
+  while (esito.minBal < -0.005 && tentativi < 6 && nRate > 1) {
     const mancante = Math.round(-esito.minBal * 100) / 100;
     rate[0].importo = Math.round((rate[0].importo + mancante) * 100) / 100;
     const perAltre = mancante / (nRate - 1);
@@ -671,10 +747,10 @@ function calcolaPianoRate(anno, nRate = 3) {
   const conEsclusi = condominiAttivi.some(c => nelPeriodo[c.id] < rate.length);
   // Quota che non è di nessun condomino attivo (di chi è già uscito, o senza intestatario): va
   // segnalata (D1) anche quando un altro subentro dell'anno esclude qualcuno da una rata.
-  const quotaSenzaAttivi = totDaRaccogliere - condominiAttivi.reduce((a,c) => a + quotaCondomino[c.id], 0);
-  const fattoreRate = totDaRaccogliere > 0 ? rate.reduce((a,r)=>a+r.importo,0) / totDaRaccogliere : 0;
+  const quotaSenzaAttivi = daChiedere - condominiAttivi.reduce((a,c) => a + quotaCondomino[c.id], 0);
+  const fattoreRate = daChiedere > 0 ? rate.reduce((a,r)=>a+r.importo,0) / daChiedere : 0;
   const rateFinali = rate.map((r, i) => {
-    const pct = totDaRaccogliere > 0 ? r.importo / totDaRaccogliere : 0;
+    const pct = daChiedere > 0 ? r.importo / daChiedere : 0;
     const perCondo = condominiAttivi.map(c => {
       const dentro = compRata[i].has(c.id);
       if (nelPeriodo[c.id] === rate.length) {
@@ -722,7 +798,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   if (conEsclusi) rate.forEach((r, i) => { r.importo = rateFinali[i].importoTotale - rateFinali[i].nonAttribuito; }); // il grafico segue quanto si incassa davvero
   // Rosso di cassa: tutto sulla prima rata, a chi ha l'arretrato. La parte di chi non è attivo
   // (o senza intestatario) segue la regola D1: segnalata, non addebitata ad altri.
-  const debitoDi = debitoCassaPerCondomino(debitoPartenza, anno, nAttivi);
+  const debitoDi = debitoCassaPerCondomino(debitoPartenza, anno, nAttivi, attese);
   if (debitoPartenza) {
     const prima = rateFinali[0];
     let attribuito = 0;
@@ -749,6 +825,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   const meseNomiFull = ['Gen','Feb','Mar','Apr','Mag','Giu','Lug','Ago','Set','Ott','Nov','Dic'];
   const eventiFinali = [
     ...rate.map(r => ({ data:r.data, delta:r.importo })),
+    ...tenute.map(e => ({ data:new Date(String(e.data).slice(0, 10) + 'T00:00:00') > inizio ? new Date(String(e.data).slice(0, 10) + 'T00:00:00') : inizio, delta:importoNum(e.importo) })),
     ...uscite.map(u => ({ data:u.data, delta:-u.importo })),
   ].sort((a,b)=>a.data-b.data);
   const serieMensile = meseNomiFull.map((mese, m) => {
@@ -758,6 +835,7 @@ function calcolaPianoRate(anno, nRate = 3) {
   });
 
   return {
+    avvisi, idTenute, daChiedere, cassaIniziale,
     coperto: false,
     annoPassato: false,
     saldoPartenza,
@@ -778,6 +856,20 @@ function calcolaPianoRate(anno, nRate = 3) {
   };
 }
 
+// Cose da sapere che il piano non conta da solo (decisioni del 2026-12-27: solo avvisi, decide l'amministratore).
+function avvisiPianoHtml(a, anno) {
+  if (!a) return '';
+  const righe = [];
+  const uno = (n, s, p) => n + ' ' + (n === 1 ? s : p);
+  if (a.speseAnniChiusi.n) righe.push('<strong>' + uno(a.speseAnniChiusi.n, 'spesa', 'spese') + ' di anni già chiusi ancora senza consuntivo: ' + fmt(a.speseAnniChiusi.importo) + '.</strong> '
+    + 'Il piano non ' + (a.speseAnniChiusi.n === 1 ? 'la' : 'le') + ' conta: se ' + (a.speseAnniChiusi.n === 1 ? 'è ancora da pagare, servono altri soldi oltre alle rate; se è già pagata,' : 'sono ancora da pagare, servono altri soldi oltre alle rate; se sono già pagate,') + ' scrivi il consuntivo.');
+  if (a.rateAMano.n) righe.push('<strong>' + uno(a.rateAMano.n, 'versamento previsto inserito', 'versamenti previsti inseriti') + ' a mano per il ' + anno + ': ' + fmt(a.rateAMano.importo) + '.</strong> '
+    + 'Il piano non ' + (a.rateAMano.n === 1 ? 'lo' : 'li') + ' sottrae: controlla di non chiedere due volte gli stessi soldi.');
+  if (a.tenute.n) righe.push('<strong>' + uno(a.tenute.n, 'rata già chiesta e non ancora incassata', 'rate già chieste e non ancora incassate') + ': ' + fmt(a.tenute.importo) + '.</strong> '
+    + (a.tenute.n === 1 ? 'Resta com\'è' : 'Restano come sono') + ' e il piano ' + (a.tenute.n === 1 ? 'la' : 'le') + ' considera in arrivo.');
+  return righe.length ? '<div class="alert alert-warning" style="margin-bottom:.5rem;font-size:12px">' + righe.map(r => '<div style="margin:2px 0">⚠️ ' + r + '</div>').join('') + '</div>' : '';
+}
+
 // ===========================
 // PIANO RATE BOX
 // ===========================
@@ -786,17 +878,19 @@ function renderPianoRateBox(annoSel, canEdit) {
   const piano = calcolaPianoRate(annoSel);
 
   if (piano.annoPassato) return '';
+  const avvisiPiano = avvisiPianoHtml(piano.avvisi, annoSel);
+  const tenute = new Set(piano.idTenute || []);
 
   // Proposte già create in precedenza per quest'anno, ancora in sospeso (non validate) —
   // calcolato qui perché serve sia nel caso "coperto" (per offrire la pulizia) sia in quello normale.
   const edId0 = state.edificioAttivo;
   const proposteEsistenti0 = state.entrate.filter(e =>
-    (!e.edificioId || e.edificioId === edId0) && e.previsionale && e.pianoRataAuto && e.pianoAnno === annoSel
+    (!e.edificioId || e.edificioId === edId0) && e.previsionale && e.pianoRataAuto && e.pianoAnno === annoSel && !tenute.has(e.id)
   );
 
   if (piano.coperto) {
     const msg = piano.motivoCoperto === 'saldo_sufficiente'
-      ? '✅ <strong>Anno ' + annoSel + ' coperto</strong> — ' + (annoSel > new Date().getFullYear() ? 'il saldo stimato a inizio anno' : 'il saldo di cassa attuale') + ' (' + fmt(piano.saldoPartenza) + ') copre già da solo le spese previsionali dell\'anno (' + fmt(piano.totDaRaccogliere) + '), restando sempre sopra zero (minimo previsto ' + fmt(piano.saldoMinimoPrevisto) + '). Nessuna nuova rata necessaria per ora.'
+      ? '✅ <strong>Anno ' + annoSel + ' coperto</strong> — ' + (annoSel > new Date().getFullYear() ? 'il saldo stimato a inizio anno' : 'il saldo di cassa attuale') + ' (' + fmt(piano.saldoPartenza) + ') copre già da solo le spese previsionali dell\'anno (' + fmt(piano.totDaRaccogliere) + '), ' + (piano.saldoMinimoPrevisto >= -0.005 ? 'restando sempre sopra zero' : 'contando le rate già chieste, ma per qualche giorno può andare sotto zero') + ' (minimo previsto ' + fmt(piano.saldoMinimoPrevisto) + '). Nessuna nuova rata necessaria per ora.'
       : '✅ <strong>Anno ' + annoSel + ' coperto</strong> — nessuna spesa previsionale ancora da finanziare con nuove rate.';
     const inConferma0 = state.pianoRateConferma === annoSel;
     const pulizia = proposteEsistenti0.length
@@ -809,7 +903,7 @@ function renderPianoRateBox(annoSel, canEdit) {
           '</div></div>'
         : '<div style="margin-top:.625rem;font-size:12px">⚠️ Ci sono ancora ' + proposteEsistenti0.length + ' versamenti previsionali generati in precedenza, non più necessari. <button class="btn btn-secondary btn-sm" id="btn-crea-rate-piano">Rimuovili</button></div>')
       : '';
-    return '<div class="alert alert-success" style="margin-bottom:1rem;font-size:13px">' + msg + pulizia + '</div>';
+    return '<div class="alert alert-success" style="margin-bottom:1rem;font-size:13px">' + msg + pulizia + '</div>' + avvisiPiano;
   }
   if (piano.rate.length === 0) return '';
 
@@ -843,7 +937,7 @@ function renderPianoRateBox(annoSel, canEdit) {
   const noteDebito = piano.debitoPartenza
     ? '<div class="alert alert-warning" style="margin-bottom:.5rem;font-size:12px">⚠️ <strong>La cassa parte in rosso di ' + fmt(piano.debitoPartenza) + '.</strong> L\'importo è aggiunto una volta sola, alla prima rata, a chi ha versato meno delle sue quote e in proporzione al suo arretrato. Chi è in regola non lo paga.</div>'
     : '';
-  const noteOggi = piano.forzataOggi
+  const noteOggi = piano.forzataOggi && ymdLocale(piano.dataRata1) === ymdLocale(new Date())
     ? '<div style="font-size:11px;color:var(--text2);margin-top:5px">ℹ️ Il 1° gennaio ' + annoSel + ' è già passato: la prima rata è fissata su oggi (' + ymdLocale(piano.dataRata1) + ') invece che al 1° gennaio.</div>'
     : '';
 
@@ -851,10 +945,10 @@ function renderPianoRateBox(annoSel, canEdit) {
   const avvisoNonAttribuito = piano.totNonAttribuito > 0.01
     ? '<div class="alert alert-warning" style="margin-top:.75rem;font-size:12px">⚠️ <strong>Quota non attribuita: ' + fmt(piano.totNonAttribuito) + '</strong>' +
       (piano.nonAttribuitoDettaglio.length ? ' (' + piano.nonAttribuitoDettaglio.map(x => esc(x.nome) + ', uscito/a: ' + fmt(x.importo)).join('; ') + ')' : ' (senza intestatario: controlla la ripartizione delle spese)') +
-      '. Resta a carico di chi era nel condominio alla data della spesa: le rate sono create solo per i condomini attuali e questa parte non viene addebitata a nessuno. Decidi tu come richiederla, fuori dal piano.</div>'
+      '. Resta a carico di chi era nel condominio alla data della spesa: le rate sono create per i condomini attuali (e, a chi è uscito, solo per i lavori deliberati quando era proprietario); questa parte non viene addebitata a nessuno. Decidi tu come richiederla, fuori dal piano.</div>'
     : '';
   const avvisoRateUscito = piano.rateUscitiEsistenti.n > 0
-    ? '<div class="alert alert-info" style="margin-top:.75rem;font-size:12px">ℹ️ Ci sono ' + piano.rateUscitiEsistenti.n + ' rate previste (' + fmt(piano.rateUscitiEsistenti.importo) + ') già a carico di condomini usciti: restano a loro e il ricalcolo non le toglie. Controllale nell\'elenco dei versamenti.</div>'
+    ? '<div class="alert alert-info" style="margin-top:.75rem;font-size:12px">ℹ️ Ci sono ' + piano.rateUscitiEsistenti.n + ' rate previste (' + fmt(piano.rateUscitiEsistenti.importo) + ') già a carico di condomini usciti: quelle scadute quando c\'erano restano a loro, quelle successive il ricalcolo le azzera. Controllale nell\'elenco dei versamenti.</div>'
     : '';
   const avviso = avvisoNonAttribuito + avvisoRateUscito + (piano.ancoraInRottura
     ? '<div class="alert alert-warning" style="margin-top:.75rem;font-size:12px">⚠️ Anche con queste rate il modello prevede un saldo minimo di ' + fmt(piano.saldoMinimoPrevisto) + ' durante l\'anno: valuta di anticipare/rateizzare diversamente una spesa importante o di aumentare la prima rata.</div>'
@@ -888,13 +982,16 @@ function renderPianoRateBox(annoSel, canEdit) {
     '<div style="padding:.75rem 1.25rem 1rem">' +
     '<div style="display:flex;gap:1.25rem;flex-wrap:wrap;margin-bottom:.75rem;font-size:13px;background:var(--surface2);padding:.625rem .875rem;border-radius:var(--radius-sm)">' +
     '<div>Saldo di partenza' + (annoSel > new Date().getFullYear() ? ' (stimato a inizio ' + annoSel + ')' : '') + ': <strong style="color:' + (piano.saldoPartenza>=0?'var(--green)':'var(--red)') + '">' + fmt(piano.saldoPartenza) + '</strong></div>' +
-    '<div>Da raccogliere: <strong style="color:var(--purple)">' + fmt(piano.totDaRaccogliere + piano.debitoPartenza) + '</strong>' +
-      (piano.debitoPartenza ? ' (spese ' + fmt(piano.totDaRaccogliere) + ' + rosso di cassa ' + fmt(piano.debitoPartenza) + ')' : '') + '</div>' +
+    '<div>Da raccogliere: <strong style="color:var(--purple)">' + fmt(piano.daChiedere + piano.debitoPartenza) + '</strong>' +
+      (piano.debitoPartenza || piano.totDaRaccogliere - piano.daChiedere > 0.005
+        ? ' (spese ' + fmt(piano.totDaRaccogliere) + (piano.totDaRaccogliere - piano.daChiedere > 0.005 ? ' − già in cassa' + (piano.avvisi.tenute.n ? ' o già chiesti' : '') + ' ' + fmt(piano.totDaRaccogliere - piano.daChiedere) : '')
+          + (piano.debitoPartenza ? ' + rosso di cassa ' + fmt(piano.debitoPartenza) : '') + ')' : '') + '</div>' +
     '<div>Margine di sicurezza: <strong>' + piano.margineGiorni + ' giorni</strong></div>' +
     '<div>Condomini: <strong>' + piano.nAttivi + '</strong></div>' +
     '<div>Saldo minimo previsto: <strong style="color:' + (piano.saldoMinimoPrevisto>=0?'var(--green)':'var(--red)') + '">' + fmt(piano.saldoMinimoPrevisto) + '</strong></div>' +
     '</div>' +
     noteDebito +
+    avvisiPiano +
     noteOggi +
     noteSenzaRata +
     '<div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-top:.5rem">' + rateHtml + '</div>' +
@@ -969,6 +1066,7 @@ function bindAzioniEntrate() {
     // con la copia vecchia.
     const costruisciPiano = () => {
     const piano   = calcolaPianoRate(annoSel);
+    const tenute  = new Set(piano.idTenute || []); // già chieste e da lasciare come sono (vedi calcolaPianoRate)
 
     // Proposte pendenti (non validate) di QUESTO piano per l'anno selezionato: quando la
     // combinazione rata+condomino esiste ancora nel nuovo piano, il record viene AGGIORNATO
@@ -976,7 +1074,7 @@ function bindAzioniEntrate() {
     // o note aggiunte a mano restano intatti. Viene rimosso solo ciò che non esiste più nel nuovo
     // piano (es. perché il numero di rate necessarie è cambiato).
     const vecchieProposte = state.entrate.filter(e =>
-      (!e.edificioId || e.edificioId === edId) && e.previsionale && e.pianoRataAuto && e.pianoAnno === annoSel
+      (!e.edificioId || e.edificioId === edId) && e.previsionale && e.pianoRataAuto && e.pianoAnno === annoSel && !tenute.has(e.id)
     );
     const vecchieByKey = new Map(vecchieProposte.map(e => [e.pianoRataN + ':' + e.condominoId, e]));
 
@@ -999,9 +1097,6 @@ function bindAzioniEntrate() {
     for (const r of piano.rate) {
       for (const c of r.perCondomino) {
         const key = r.n + ':' + c.id;
-        // Rata ancora da pagare di chi è uscito, scaduta quando c'era: resta sua, com'era (D1).
-        const giaSua = vecchieByKey.get(key), chi = state.condomini.find(x => x.id === c.id && x.edificioId === edId);
-        if (giaSua && uscito(chi) && importoNum(giaSua.importo) > 0 && attivoAllaData(chi, giaSua.data)) { usedKeys.add(key); continue; }
         const descrizione = 'Piano rate ' + annoSel + ' - Rata ' + r.n + ' (' + r.mese + ')' + (c.debito ? ' — di cui ' + fmt(c.debito) + ' di arretrato' : '');
         if (c.fuoriCompetenza) {
           // Rata con scadenza in un giorno in cui non c'è (esce o non è ancora entrato): una proposta già creata
