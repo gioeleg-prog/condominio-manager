@@ -7,12 +7,15 @@ const percorsiDi = (d, buildingId) => (Array.isArray(d?.allegati) ? d.allegati :
   .filter((p) => typeof p === 'string' && p.startsWith(`buildings/${buildingId}/documenti/`));
 const condiviso = (d) => !!d && d.riservato === false && d._deleted !== true;
 
+// Chiudendo un file si toglie anche il suo link permanente (firebaseStorageDownloadTokens): chi l'aveva aperto
+// quando era condiviso poteva averlo salvato, e quel link non passa dalle regole (audit 2026-12-27). L'app non lo usa.
 async function segna(bucket, percorso, valore) {
   const f = bucket.file(percorso);
   try {
     const [m] = await f.getMetadata();
-    if ((m.metadata?.condiviso === 'si' ? 'si' : 'no') === valore) return false;
-    await f.setMetadata({ metadata: { condiviso: valore } });
+    const chiuso = valore === 'no', link = !!m.metadata?.firebaseStorageDownloadTokens;
+    if ((m.metadata?.condiviso === 'si' ? 'si' : 'no') === valore && !(chiuso && link)) return false;
+    await f.setMetadata({ metadata: { condiviso: valore, ...(chiuso && link ? { firebaseStorageDownloadTokens: null } : {}) } });
     return true;
   } catch (e) {
     if (e.code === 404) return false; // file tolto: non c'è niente da chiudere

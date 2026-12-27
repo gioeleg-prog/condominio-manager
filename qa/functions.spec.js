@@ -276,6 +276,21 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       assert.ok(r.ok, r.message);
       assert.strictEqual((await admin.doc('buildings/1/members/104').get()).data().uid, 'u-newbie');
     });
+    // Audit 2026-12-27: chi ha già avuto una scheda e si presenta con un'email cambiata e mai confermata.
+    it('SEC-WHO-04 ex condomino con l\'email cambiata: senza conferma non prende la scheda di un invitato', async () => {
+      await adminAuth().deleteUser('u-newbie');
+      await admin.doc('buildings/1/members/103').update({ disabled: true, _updatedBy: 'u-super', _updatedAt: new Date() });
+      assert.ok(await waitFor(async () => !(await claimsOf('u-member1')).role, 30000), 'permessi non tolti');
+      await adminAuth().updateUser('u-member1', { email: 'newbie@qa.test', emailVerified: false });
+      const r = await (await as('newbie@qa.test')).call('whoami');
+      assert.ok(r.ok && r.data.profile.disabled === true && r.data.profile.id === 103, r.message || 'entrato con ' + r.data?.profile?.id);
+      assert.ok(!(await admin.doc('buildings/1/members/104').get()).data().uid, 'scheda dell\'invitato collegata');
+      assert.ok(!(await claimsOf('u-member1')).role);
+      // Con l'indirizzo confermato è davvero il suo: entra.
+      await adminAuth().updateUser('u-member1', { emailVerified: true });
+      const s = await (await as('newbie@qa.test')).call('whoami');
+      assert.ok(s.ok && s.data.profile.id === 104 && !s.data.profile.disabled, s.message);
+    });
     it('FT-AUTH-11 condomino uscito (data di uscita passata): niente ruolo al primo accesso', async () => {
       await admin.doc('buildings/1/members/104').update({ dataUscita: '2000-01-01' });
       const r = await (await as('newbie@qa.test')).call('whoami');
@@ -667,6 +682,13 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       assert.strictEqual((await s.call('setUserRole', dati)).code, 'functions/permission-denied');
       await admin.doc('appdata/cm_config').set({ superAdminUid: s.uid, superAdminSoloGoogle: false });
       assert.ok((await s.call('setUserRole', dati)).ok, 'opzione spenta: di nuovo ammesso');
+    });
+    it('SEC-ROLE-07 nemmeno il Super Admin cambia il proprio ruolo', async () => {
+      const s = await as('superadmin@qa.test');
+      for (const dati of [{ role: 'member', buildingId: '1' }, { role: 'superAdmin' }]) {
+        assert.strictEqual((await s.call('setUserRole', { targetUid: s.uid, ...dati })).code, 'functions/permission-denied');
+      }
+      assert.strictEqual((await claimsOf(s.uid)).role, 'superAdmin');
     });
     it('SEC-ROLE-06 providerAmmesso: solo google.com passa quando l\'opzione è attiva', () => {
       // In un processo a parte: caricare ruolo.js qui metterebbe in cache notifiche.js prima degli altri test.
@@ -1068,6 +1090,18 @@ describe('INTEGRAZIONE — email ai condomini', function () {
     assert.strictEqual((await invii()).length, 1, 'stesso codice: nessun nuovo invio');
     await scrivi(a, 'notices', avviso(9002, { notificaEmail: 'c2', notificaDestinatari: [103] }));
     assert.ok(await waitFor(async () => (await invii()).length === 2), 'codice nuovo: nuovo invio');
+  });
+
+  it('avviso di chi non amministra più: nessuna email, e lo storico dice perché; il Super Admin invece può', async () => {
+    const a = await as('admin1@qa.test');
+    // Il token è ancora quello di prima: le regole accettano l'avviso, l'email no.
+    await admin.doc('buildings/1/members/101').update({ isAdmin: false, canEdit: false, _updatedBy: 'u-super', _updatedAt: new Date() });
+    await scrivi(a, 'notices', avviso(9020, { notificaEmail: 'c1', notificaDestinatari: [103] }));
+    const [v] = await waitFor(async () => { const l = await invii(); return l.length && l.every((x) => x.stato !== 'in invio') ? l : null; }, 30000);
+    assert.deepStrictEqual([v.stato, v.n, v.destinatari.length], ['bloccata', 0, 0]);
+    assert.match(v.errore, /non è più un amministratore/);
+    await scrivi(await as('superadmin@qa.test'), 'notices', avviso(9021, { notificaEmail: 'c1', notificaDestinatari: [103] }));
+    assert.ok(await waitFor(async () => (await invii()).some((x) => x.recordId === '9021' && x.stato === 'simulata'), 30000));
   });
 
   it('verbale: oggetto e destinatari scelti', async () => {
@@ -1551,6 +1585,24 @@ describe('INTEGRAZIONE — copia dei file caricati su Google Drive', function ()
     assert.strictEqual(await leggi('1_a.pdf'), 'prima versione');
     await assert.rejects(df.ripristinaFile(cred, bucket(), { versione: 'inventata' }), /non trovata/);
   });
+  // L'emulatore aggiunge i link permanenti ma non li toglie mai: qui si controlla la richiesta mandata al servizio.
+  it('documenti: chiudendo un file si toglie anche il link permanente, aprendolo no', async () => {
+    const { allineaFile } = fnReq('./documenti');
+    const prova = async (metadata, riservato) => {
+      const chieste = [];
+      const finto = { file: () => ({ getMetadata: async () => [{ metadata }], setMetadata: async (m) => { chieste.push(m.metadata); Object.assign(metadata, m.metadata); } }) };
+      const scheda = { exists: true, data: () => ({ riservato, _deleted: false, allegati: [{ storagePath: 'buildings/1/documenti/a' }] }) };
+      const ref = { parent: { parent: { id: '1' } }, get: async () => scheda };
+      await allineaFile(finto, ref); await allineaFile(finto, ref); // la seconda volta non c'è più niente da fare
+      return chieste;
+    };
+    const L = 'firebaseStorageDownloadTokens';
+    assert.deepStrictEqual(await prova({ condiviso: 'si', [L]: 'x' }, true), [{ condiviso: 'no', [L]: null }]);
+    assert.deepStrictEqual(await prova({ condiviso: 'no', [L]: 'x' }, true), [{ condiviso: 'no', [L]: null }]);
+    assert.deepStrictEqual(await prova({ condiviso: 'si' }, true), [{ condiviso: 'no' }]);
+    assert.deepStrictEqual(await prova({ condiviso: 'no', [L]: 'x' }, false), [{ condiviso: 'si' }]);
+    assert.deepStrictEqual(await prova({ condiviso: 'no' }, true), []);
+  });
   it('documenti: il file segue la scheda, anche dopo un segno sbagliato, una scheda cancellata o un file non più citato', async function () {
     this.timeout(130000);
     const { allineaFile, allineaTutti } = fnReq('./documenti');
@@ -1746,6 +1798,31 @@ describe('INTEGRAZIONE — il mio profilo (il condomino corregge i propri dati)'
       assert.strictEqual(r.code, 'functions/invalid-argument', JSON.stringify(modifiche));
     }
     assert.strictEqual((await membro()).nome, 'Marta Member');
+  });
+  it('PROF-16 al massimo 20 modifiche in un\'ora; leggere resta sempre possibile', async () => {
+    const u = await as('member1@qa.test'), ora = Date.now();
+    await admin.doc('limitiProfilo/u-member1').set({ voci: [ora - 3700e3, ...Array.from({ length: 19 }, (_, i) => ora - i * 1000)] });
+    assert.ok((await u.call('mioProfilo', { modifiche: { username: 'Uno' } })).ok, 'la ventesima passa');
+    assert.strictEqual((await u.call('mioProfilo', { modifiche: { username: 'Due' } })).code, 'functions/resource-exhausted');
+    assert.strictEqual((await membro()).username, 'Uno');
+    assert.ok((await u.call('mioProfilo')).ok);
+  });
+  it('MIG-NOTE le motivazioni passano nello spazio degli amministratori; la nota del subentro resta; rieseguire non cambia nulla', async () => {
+    const { separaNote } = require('../scripts/lib/note-migration');
+    const m = (id) => admin.doc('buildings/1/members/' + id), r = (id) => admin.doc('buildings/1/riservati/' + id);
+    await m(103).update({ disabledNote: 'Trasferito' });
+    await m(105).update({ disabledNote: 'Subentro: Carlo dal 01/06/2027 · Trasloco' });
+    await m(106).update({ disabledNote: 'Subentro: Carlo dal 01/06/2027' });
+    await m(107).update({ disabledNote: 'Nuova' });
+    await r(107).set({ id: 107, edificioId: 1, notaRiservata: 'Già scritta' });
+    assert.deepStrictEqual([(await separaNote(admin, { dryRun: true })).daSpostare, (await r(103).get()).exists], [3, false]);
+    const e = await separaNote(admin);
+    assert.deepStrictEqual([e.spostate, e.conflitti], [2, ['1/107']]);
+    assert.deepStrictEqual([(await m(103).get()).data().disabledNote, (await r(103).get()).data().notaRiservata], [null, 'Trasferito']);
+    assert.deepStrictEqual([(await m(105).get()).data().disabledNote, (await r(105).get()).data().notaRiservata], ['Subentro: Carlo dal 01/06/2027', 'Trasloco']);
+    assert.strictEqual((await r(106).get()).exists, false);
+    assert.strictEqual((await m(107).get()).data().disabledNote, 'Nuova');
+    assert.strictEqual((await separaNote(admin)).spostate, 0);
   });
   it('PROF-05 niente scheda per Super Admin, account senza profilo o archiviati', async () => {
     assert.strictEqual((await (await as('superadmin@qa.test')).call('mioProfilo')).code, 'functions/failed-precondition');

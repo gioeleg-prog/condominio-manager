@@ -47,12 +47,12 @@ function profiloDaToken(tokenResult) {
   return null;
 }
 // La lettura anticipata si può adottare solo se il profilo di whoami ha lo stesso
-// "taglio" di quello provvisorio: stesso edificio e stessa possibilità di vedere i contatti.
+// "taglio" di quello provvisorio: stesso edificio e stessa possibilità di vedere i contatti e le note riservate.
 function letturaCoincideConProfilo(provvisorio, profilo) {
   if (!provvisorio || !profilo) return false;
   if (isSuperAdmin(provvisorio) !== isSuperAdmin(profilo)) return false;
   if (!isSuperAdmin(profilo) && String(provvisorio.edificioId) !== String(profilo.edificioId)) return false;
-  return canUserEdit(provvisorio) === canUserEdit(profilo);
+  return canUserEdit(provvisorio) === canUserEdit(profilo) && canUserAdmin(provvisorio) === canUserAdmin(profilo);
 }
 
 // PERF-007: millesimi, affitti e WhatsApp dell'edificio attivo si leggono insieme
@@ -189,12 +189,18 @@ async function initApp() {
         if (!tokenPrima?.claims?.role) await firebaseUser.getIdToken(true);
       } catch (err) {
         const code = err.code || err.message || '';
+        // Email da confermare: il link parte ora, prima di uscire (serve l'accesso per chiederlo).
+        let linkInviato = false;
+        const daConfermare = err.details?.motivo === 'email-da-confermare' && !firebaseUser.emailVerified;
+        if (daConfermare) linkInviato = await window._fb.sendEmailVerification(firebaseUser).then(() => true, e => { console.warn('conferma email:', e.code); return false; });
         await window._fb.signOut(auth);
         state.user = null; render();
         const b = document.getElementById('btn-login');
         if (b) { b.disabled=false; b.textContent='Accedi'; }
         // Messaggi noti da whoami; qualunque altro errore → generico.
-        const msg = /not-found/.test(code) ? "Account non configurato. Contatta l'amministratore."
+        const msg = linkInviato ? 'Prima di entrare conferma il tuo indirizzo: ti abbiamo mandato un\'email con un link. Aprilo (guarda anche nello spam), poi accedi di nuovo.'
+          : daConfermare ? 'Prima di entrare conferma il tuo indirizzo: usa «Password dimenticata?» e apri il link che ricevi.'
+          : /not-found/.test(code) ? "Account non configurato. Contatta l'amministratore."
           : /already-exists/.test(code) ? "Questo profilo risulta già collegato a un altro account."
           : /failed-precondition/.test(code) ? (err.message || "Impossibile completare l'accesso.")
           : "Impossibile completare l'accesso. Riprova.";

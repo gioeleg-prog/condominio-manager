@@ -25,7 +25,9 @@ function reportClientError(message, stack) {
       uid, role: ruolo, buildingId: isSuperAdmin(state.user) ? null : String(state.user.edificioId ?? ''),
       ua: String(navigator.userAgent || '').slice(0, 200), at: fb.serverTimestamp(),
     };
-    fb.setDoc(fb.doc(fb.collection(fb.db, 'clientErrors')), payload).catch(() => {});
+    // Posto del giorno, da 0 a 29 (al massimo 30 segnalazioni al giorno per account): se è già preso la regola
+    // rifiuta e la segnalazione si perde, che va bene.
+    fb.setDoc(fb.doc(fb.db, 'clientErrors', uid + '_' + Math.floor(Date.now() / 86400000) + '_' + Math.floor(Math.random() * 30)), payload).catch(() => {});
   } catch (e) { /* la segnalazione non deve mai rompere l'app */ }
 }
 
@@ -109,7 +111,7 @@ function opsWho(uid) {
   return c ? c.nome : (uid === 'whoami-auto' ? 'Sistema (primo accesso)' : 'Utente ' + String(uid).slice(0, 6) + '…');
 }
 
-const OPS_COLL = { expenses: 'Spesa', payments: 'Versamento', suppliers: 'Fornitore', members: 'Condomino', contatti: 'Contatti del condomino',
+const OPS_COLL = { expenses: 'Spesa', payments: 'Versamento', suppliers: 'Fornitore', members: 'Condomino', contatti: 'Contatti del condomino', riservati: 'Nota riservata del condomino',
   notices: 'Avviso', minutes: 'Verbale', works: 'Lavoro', resolutions: 'Delibera', deadlines: 'Scadenza', documents: 'Documento', impostazioni: 'Impostazioni', buildings: 'Scheda del condominio', appdata: 'Configurazione' };
 
 const OPS_TYPE = { 'record.created': 'Creato', 'record.updated': 'Modificato', 'record.deleted': 'Cancellato',

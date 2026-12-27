@@ -161,7 +161,7 @@ function renderModalDisableCond(cond) {
         <div class="field">
           <label>Motivazione (opzionale)</label>
           <input type="text" id="disable-note" placeholder="Es. Cambio proprietà — venduta a Mario Bianchi" maxlength="120">
-          <p class="hint">Questa nota apparirà nella card archivio come riferimento</p>
+          <p class="hint">Compare nell'archivio di Impostazioni. La leggono solo gli amministratori.</p>
         </div>
       </div>
       <div class="modal-footer">
@@ -402,7 +402,7 @@ async function riattivaCondomino(id) {
   if (motivo) { avvisa('⛔ ' + motivo); return; }
   if (!await chiedi('Riabilitare questo utente? Potrà tornare ad accedere al sistema.')) return;
   const condomini = state.condomini.map(c => c.id === id
-    ? {...c, disabled:false, disabledOn:null, disabledNote:null, dataUscita:null}
+    ? {...c, disabled:false, disabledOn:null, disabledNote:null, dataUscita:null, notaRiservata:''}
     : c);
   save('cm_condomini', condomini);
   setState({condomini});
@@ -652,22 +652,25 @@ function bindSchedaCondomini() {
   const bConfDis = document.getElementById('btn-confirm-disable');
   if (bConfDis) bConfDis.onclick = async () => {
     const id = parseInt(bConfDis.dataset.uid);
-    let note = document.getElementById('disable-note')?.value?.trim() || null;
+    // La motivazione è riservata agli amministratori (notaRiservata); nella scheda, che legge tutto il condominio,
+    // resta solo la nota "Subentro: …", che serve all'app.
+    const motivo = document.getElementById('disable-note')?.value?.trim() || '';
+    let note = null;
     const dataUscita = document.getElementById('disable-uscita')?.value || ymdLocale(new Date());
     // Chi ha un subentro a data futura (ADV-FUNC-032): archiviarlo ora anticipa l'uscita e lascia
     // l'appartamento scoperto fino all'ingresso di chi subentra. Serve la conferma; la nota
-    // "Subentro: …" non si sostituisce (la motivazione scritta si aggiunge dopo).
+    // "Subentro: …" non si sostituisce (la motivazione scritta va nella nota riservata).
     const prima = state.condomini.find(c => c.id === id);
     if (subentroInCorso(prima)) {
       if (!await chiedi(`"${prima.nome}" ha già un subentro registrato (${String(prima.disabledNote).replace(/^Subentro:\s*/, '')}) e uscirebbe il ${dataPdf(prima.dataUscita)}.\n\nArchiviarlo adesso porta l'uscita al ${dataPdf(dataUscita)}, ma chi subentra entra solo dalla data del subentro: nel frattempo l'appartamento non ha condomini attivi. La nota del subentro resta.\n\nArchiviare lo stesso?`,
         { titolo: 'Subentro già registrato', conferma: 'Archivia lo stesso' })) return;
-      note = prima.disabledNote + (note ? ' · ' + note : '');
+      note = prima.disabledNote;
     }
     // Lavori straordinari deliberati quando era proprietario: restano a suo carico, glielo si ricorda prima che esca.
     const avvisoLavori = prima ? avvisoUscitaLavori(prima) : '';
     if (avvisoLavori && !await chiedi(avvisoLavori, { titolo: 'Lavori deliberati a suo carico', conferma: 'Archivia', pericolo: false })) return;
     const condomini = state.condomini.map(c => c.id===id
-      ? {...c, disabled:true, disabledOn: new Date().toISOString(), disabledNote: note, dataUscita}
+      ? {...c, disabled:true, disabledOn: new Date().toISOString(), disabledNote: note, dataUscita, notaRiservata: motivo}
       : c);
     save('cm_condomini', condomini);
     setState({condomini, modal:null});

@@ -2,7 +2,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 import { getFirestore, collection, doc, getDoc, getDocs, getDocFromServer, getDocsFromServer, runTransaction, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp, writeBatch, deleteField, limit, arrayUnion, where, startAfter }
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, reauthenticateWithCredential, EmailAuthProvider , sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup, linkWithPopup, linkWithCredential, verifyBeforeUpdateEmail }
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, reauthenticateWithCredential, EmailAuthProvider , sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup, linkWithPopup, linkWithCredential, verifyBeforeUpdateEmail, sendEmailVerification }
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
 import { getFunctions, httpsCallable }
   from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js';
@@ -32,7 +32,7 @@ window._fb = {
   collection, doc, getDoc, getDocs, getDocFromServer, getDocsFromServer, runTransaction, setDoc, updateDoc, deleteDoc,
   onSnapshot, query, orderBy, serverTimestamp, writeBatch, deleteField, limit, arrayUnion, where, startAfter,
   signInWithEmailAndPassword, signOut, onAuthStateChanged,
-  updatePassword, reauthenticateWithCredential, EmailAuthProvider, sendPasswordResetEmail, verifyBeforeUpdateEmail,
+  updatePassword, reauthenticateWithCredential, EmailAuthProvider, sendPasswordResetEmail, verifyBeforeUpdateEmail, sendEmailVerification,
   GoogleAuthProvider, signInWithPopup, linkWithPopup, linkWithCredential,
   functionsInstance, httpsCallable,
   storage, ref, uploadBytes, getBytes, deleteObject, updateMetadata

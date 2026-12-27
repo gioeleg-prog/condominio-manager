@@ -32,6 +32,7 @@ const GUIDA = {
       '<b>Riporto da anni precedenti</b>: il saldo che arriva dagli anni passati.',
       '<b>Riserva bassa</b>: la cassa scende sotto metà della spesa media di un mese.',
       '<b>Senza linea</b>: compare una striscia in alto. Le modifiche appena salvate restano in attesa e partono da sole quando torna la connessione: non chiudere la pagina finché la striscia non sparisce. Se intanto un altro ha cambiato la stessa voce, vince la sua e l\'app te lo dice.',
+      '<b>Conferma dell\'email</b>: se all\'ingresso l\'app ti chiede di confermare il tuo indirizzo, apri il link che ti arriva per email (guarda anche nello spam) e accedi di nuovo.',
       '<b>Allegati</b>: mentre un file si carica il pulsante per salvare è bloccato e dice "Caricamento del file…".',
     ],
   },
@@ -262,7 +263,7 @@ const GUIDA = {
     sapere: [
       ['admin', 'Le scadenze le vede tutto il condominio: per un documento riservato controlla il titolo prima di salvarla.'],
       ['admin', 'Chi ha "Modifica" non è amministratore: vede solo i documenti mostrati a tutti e non può cambiarli.'],
-      ['admin', 'Un documento reso riservato non si apre più, ma chi lo aveva già scaricato conserva la sua copia.'],
+      ['admin', 'Un documento reso riservato non si apre più, nemmeno con un collegamento diretto salvato prima, ma chi lo aveva già scaricato conserva la sua copia.'],
       ['admin', 'Eliminando un documento si eliminano tutti i suoi file; se fra le scadenze ce n\'è una con lo stesso titolo, l\'app chiede se togliere anche quella. La copia di sicurezza li conserva per 90 giorni.'],
       ['admin', 'Fatture e verbali restano allegati alla loro spesa o al loro verbale: quelli li vede tutto il condominio, come sempre.'],
     ],
@@ -301,6 +302,7 @@ const GUIDA = {
       ['admin', 'Ogni condomino può correggere da solo, da "👤 Il mio profilo", nickname, cellulare, la scelta su email e WhatsApp e la propria email di accesso (con link di conferma al nuovo indirizzo). Le modifiche compaiono nel registro a suo nome. Nome e cognome, appartamento, date, ruolo e millesimi restano solo a te.'],
       'Eliminare definitivamente si può solo per chi non ha movimenti: un condomino con quote nelle spese o versamenti non si elimina (l\'app risponde "Ha movimenti: usa Archivia"), si archivia e i suoi dati restano nello storico.',
       'Privacy: email e telefoni dei condomini li vedono solo l\'amministratore e chi ha "Modifica". Gli altri condomini vedono solo nomi, appartamenti e quote.',
+      ['admin', 'La motivazione che scrivi quando disabiliti una persona la leggono solo gli amministratori. Se la persona è uscita per un subentro, la riga "Subentro: … dal …" resta invece nella sua scheda.'],
       'Chi viene archiviato, o arriva alla data di uscita, non entra più; chi passa a un ruolo più basso perde i permessi in più. Se in quel momento ha l\'app aperta, per leggere e scrivere i dati i vecchi permessi smettono di valere entro un\'ora. Le operazioni più delicate (assegnare ruoli, inviare email a nome dell\'amministratore) controllano invece il ruolo attuale a ogni richiesta: un amministratore declassato o uscito non le può più eseguire, anche con l\'app ancora aperta.',
       'Le spese senza ripartizione si dividono tra chi abitava nel condominio alla data della spesa: chi è uscito non paga quelle successive, chi è entrato non paga quelle precedenti. Rendiconto, bilancio ed estratto conto di un anno includono anche chi c\'era solo per una parte dell\'anno e chi, uscito in precedenza, ha ancora un debito o un credito da regolare o una quota aggiunta a mano su una spesa di quell\'anno (anche nelle Entrate).',
       ['admin', 'Subentri e competenza: la data di uscita è il primo giorno in cui la persona non c\'è più, quella di ingresso il primo giorno in cui c\'è. Una spesa ordinaria è di chi fa parte del condominio nel GIORNO della spesa (come per legge: del venditore fino al rogito, dell\'acquirente dopo); lo stesso vale per ogni occorrenza di una spesa ricorrente e per la scadenza di una rata. Per una vendita inserisci come data di uscita il giorno DOPO il rogito. Conta sempre la data della spesa o della rata, non il giorno in cui la inserisci: una spesa di dicembre inserita a gennaio è di chi c\'era a dicembre.'],
@@ -345,7 +347,7 @@ const GUIDA = {
       ['super', 'Backup manuale: "💾 Scarica backup JSON" salva una copia dei dati sul tuo computer; conviene farlo una volta al mese.'],
     ],
     fare: [
-      ['admin', 'Disabilitare un utente', 'Il pulsante con l\'omino barrato sulla riga; "Riabilita" (omino con la spunta) lo riattiva.'],
+      ['admin', 'Disabilitare un utente', 'Il pulsante con l\'omino barrato sulla riga; "Riabilita" (omino con la spunta) lo riattiva. La motivazione che scrivi la leggono solo gli amministratori.'],
       ['super', 'Aggiungere o modificare categorie', 'Nella sezione Categorie; "↩ Ripristina categorie default" torna a quelle iniziali.'],
       ['super', 'Aggiungere un condominio', 'Sezione "🏢 Gestione condomini".'],
       ['admin', 'Email ai condomini', 'Sezione "📧 Email ai condomini": accendi o spegni i promemoria automatici delle rate (e quanti giorni prima; una rata aggiunta più tardi si ricorda la mattina dopo, una senza importo mai) e consulta lo storico delle email inviate, con chi le ha ricevute. Le email fermate dal limite di invii compaiono come "bloccata dal limite", con il motivo.'],

@@ -76,6 +76,12 @@ exports.setUserRole = onCall({ region: REGIONI_CALLABLE }, async (request) => {
   if (!targetUid || !validRoles.includes(role)) {
     throw new HttpsError('invalid-argument', 'targetUid e role (validi) sono obbligatori.');
   }
+  // Nemmeno il Super Admin cambia il proprio ruolo: per sbaglio resterebbe fuori dal servizio e nessuno, dall'app,
+  // potrebbe rimediare (audit 2026-12-27).
+  if (String(targetUid) === request.auth.uid) {
+    throw new HttpsError('permission-denied', callerRole === 'superAdmin' ? 'Non puoi cambiare il tuo ruolo.'
+      : 'Non puoi cambiare il tuo ruolo: chiedi a un altro amministratore o al Super Admin.');
+  }
   if (role !== 'superAdmin' && !buildingId) {
     throw new HttpsError('invalid-argument', 'buildingId obbligatorio per adminEdificio/editor/member.');
   }
@@ -137,9 +143,6 @@ async function allineaSchedaAlRuolo(targetUid, buildingId, role, attore) {
 async function controllaNomina(request, targetUid, role, buildingId) {
   const no = (msg) => { throw new HttpsError('permission-denied', msg); };
   if (role === 'superAdmin') no('Solo il Super Admin può nominare un Super Admin.');
-  // Un amministratore non cambia il proprio ruolo: togliersi i permessi per
-  // sbaglio lo chiuderebbe fuori dal condominio.
-  if (String(targetUid) === request.auth.uid) no('Non puoi cambiare il tuo ruolo: chiedi a un altro amministratore o al Super Admin.');
   if (buildingId !== String(request.auth.token.buildingId)) no('Puoi assegnare ruoli solo nel tuo condominio.');
   const profili = await db.collection(`buildings/${buildingId}/members`).where('uid', '==', String(targetUid)).get();
   if (!profili.docs.some((d) => !d.data()._deleted && permessi.membroAttivo(d.data()))) {
@@ -197,7 +200,7 @@ exports.whoami = onCall({ region: REGIONI_CALLABLE }, async (request) => {
   // default: gli account creati dall'amministratore con password provvisoria non hanno l'email
   // confermata, e attivarlo senza controllare li bloccherebbe al primo accesso.
   const collegaPerEmail = cfg.richiediEmailVerificata !== true || request.auth.token.email_verified === true;
-  const ref = await sceltaProfilo(uid, email, collegaPerEmail);
+  const ref = await sceltaProfilo(uid, email, collegaPerEmail, request.auth.token.email_verified === true);
   const buildingId = ref.parent.parent.id;
   // Profilo già collegato a questo account (tutti gli accessi dopo il primo):
   // basta leggerlo. La transazione serve solo a collegarlo la prima volta
@@ -306,18 +309,27 @@ async function senzaSchedeProprie(docs, uid, avevaScheda) {
   });
 }
 
-async function sceltaProfilo(uid, email, collegaPerEmail = true) {
+// Chi ha già avuto una scheda e oggi si presenta con un'email diversa da quella, senza averla confermata, non si
+// collega a un'altra scheda per email: potrebbe essere l'indirizzo di un altro (audit 2026-12-27).
+async function emailCambiata(schede, email) {
+  if (!schede.length) return false;
+  const contatti = await db.getAll(...schede.map((d) => d.ref.parent.parent.collection('contatti').doc(d.id)));
+  return !schede.some((d, i) => [d.data().emailLower, contatti[i].data()?.emailLower].includes(email));
+}
+
+async function sceltaProfilo(uid, email, collegaPerEmail = true, verificata = false) {
   const members = db.collectionGroup('members');
   const tutte = (await members.where('uid', '==', uid).get()).docs;
   const perUid = tutte.filter((d) => !d.data()._deleted);
   if (perUid.some((d) => permessi.membroAttivo(d.data()))) return piuVecchio(preferisciAttivi(perUid)).ref;
+  if (collegaPerEmail && !verificata && await emailCambiata(tutte, email)) collegaPerEmail = false;
   const perEmail = collegaPerEmail ? (await senzaSchedeProprie(await profiliPerEmail(email), uid, tutte.length > 0)).filter((d) => !d.data()._deleted) : [];
   // Uno libero (o già suo) e attivo: es. chi è uscito da un condominio ed è entrato in un altro.
   const liberi = perEmail.filter((d) => (!d.data().uid || d.data().uid === uid) && permessi.membroAttivo(d.data()));
   if (liberi.length) return piuVecchio(liberi).ref;
   if (perUid.length) return piuVecchio(perUid).ref;
   if (perEmail.length) return piuVecchio(preferisciAttivi(perEmail)).ref;
-  if (!collegaPerEmail) throw new HttpsError('failed-precondition', 'Conferma prima il tuo indirizzo email (controlla la posta) e riprova.');
+  if (!collegaPerEmail) throw new HttpsError('failed-precondition', 'Conferma prima il tuo indirizzo email (controlla la posta) e riprova.', { motivo: 'email-da-confermare' });
   throw new HttpsError('not-found', 'Nessun condomino associato a questa email. Contatta l\'amministratore.');
 }
 
@@ -408,7 +420,7 @@ exports.auditTrail = onDocumentWritten({ document: 'buildings/{buildingId}/{coll
   if (errore) throw errore.reason;
 });
 
-const AUTOMATISMI = ['backfill', 'whoami-auto', 'migrazione-contatti'];
+const AUTOMATISMI = ['backfill', 'whoami-auto', 'migrazione-contatti', 'migrazione-note'];
 const daRipristino = (prima, dopo) => !!dopo?._restoredAt && stableStringify(dopo._restoredAt) !== stableStringify(prima?._restoredAt);
 
 // Nomina o revoca di un amministratore: email al Super Admin (decisione del 2026-12-27).

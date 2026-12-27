@@ -15,7 +15,7 @@ let _reg = regVuoto('');
 // Le voci in memoria valgono per una persona e un condominio: se cambiano si riparte da zero.
 function regChiave() { return (state.user?.uid || '') + '|' + state.edificioAttivo; }
 
-const REG_COSA = { expenses: 'la spesa', payments: 'il versamento', suppliers: 'il fornitore', members: 'il condomino', contatti: 'i contatti di',
+const REG_COSA = { expenses: 'la spesa', payments: 'il versamento', suppliers: 'il fornitore', members: 'il condomino', contatti: 'i contatti di', riservati: 'la nota riservata di',
   notices: "l'avviso", minutes: 'il verbale', works: 'il lavoro', resolutions: 'la delibera', deadlines: 'la scadenza', documents: 'il documento', impostazioni: 'le impostazioni', buildings: 'la scheda del condominio' };
 // Configurazione di tutto il servizio: la vede solo il Super Admin, in "Stato del servizio".
 const REG_CONFIG = { cm_categorie: 'Categorie di spesa', cm_config: 'Accesso del Super Admin', cm_branding: 'Nome del servizio', cm_privacy: 'Bozza dell\'informativa' };
@@ -29,7 +29,7 @@ const REG_CAMPI = { titolo: 'Titolo', descrizione: 'Descrizione', descrizioneSin
   preventivo: 'Preventivo', consuntivo: 'Consuntivo', importo: 'Importo', data: 'Data', previsionale: 'Previsionale', condominoId: 'Condomino', fornitoreId: 'Fornitore',
   split: 'Quote', allegati: 'Allegati', ricorrente: 'Ricorrente', frequenza: 'Frequenza', ricorrenzaFine: 'Fine della ricorrenza', tabellaMillesimi: 'Tabella millesimale',
   delibereRifId: 'Delibera di riferimento', nome: 'Nome', cognome: 'Cognome', nickname: 'Nickname', appartamento: 'Appartamento', email: 'Email', telefono: 'Telefono', username: 'Nome utente',
-  dataIngresso: 'Data di ingresso', dataUscita: 'Data di uscita', isAdmin: 'Amministratore', canEdit: 'Può modificare', disabled: 'Disabilitato', notificaEmail: 'Email per gli avvisi',
+  dataIngresso: 'Data di ingresso', dataUscita: 'Data di uscita', isAdmin: 'Amministratore', canEdit: 'Può modificare', disabled: 'Disabilitato', disabledNote: 'Nota di uscita', notaRiservata: 'Nota riservata', notificaEmail: 'Email per gli avvisi',
   testo: 'Testo', priorita: 'Priorità', scadenza: 'Scadenza', argomenti: 'Argomenti', decisioni: 'Decisioni', stato: 'Stato', percentuale: 'Avanzamento (%)',
   responsabile: 'Responsabile', note: 'Note', dataApprovazione: 'Data di approvazione', budgetPrevisto: 'Budget previsto', budgetEffettivo: 'Budget effettivo',
   indirizzo: 'Indirizzo', riferimento: 'Referente', riferimentoTel: 'Telefono del referente',
@@ -55,7 +55,7 @@ function regPersona(id) {
 }
 
 // Firme che non sono persone: automatismi e migrazioni del servizio.
-const REG_SISTEMA = ['sistema', 'whoami-auto', 'backfill', 'migrazione-contatti', 'permessiUsciti'];
+const REG_SISTEMA = ['sistema', 'whoami-auto', 'backfill', 'migrazione-contatti', 'migrazione-note', 'permessiUsciti'];
 
 // Autore. Mai un nome a caso: chi non è in elenco e non è il Super Admin resta indicato come sconosciuto.
 function regChi(uid) {
@@ -79,7 +79,7 @@ function regRuolo(r) { return OPS_RUOLO[r] || r || 'nessun accesso'; }
 
 // Di chi o di cosa parla la voce, dopo l'azione: «Pulizia scale», "di Anna", …
 function regCosa(e) {
-  if (e.collection === 'contatti') return 'i contatti di ' + regPersona(e.recordId);
+  if (e.collection === 'contatti' || e.collection === 'riservati') return REG_COSA[e.collection] + ' ' + regPersona(e.recordId);
   if (e.collection === 'impostazioni') return 'le impostazioni «' + (REG_IMPOSTAZIONI[e.recordId] || String(e.recordId).replace(/^preventivo(\d{4})$/, 'Bozza del preventivo $1')) + '»';
   if (e.collection === 'appdata') return 'la configurazione «' + (REG_CONFIG[e.recordId] || e.recordId) + '»';
   const base = REG_COSA[e.collection] || 'un dato';
@@ -199,7 +199,7 @@ function regCorrisponde(e, tipo, chi) {
   const diRuolo = String(e.type || '').startsWith('role.');
   if (tipo === 'ruoli') return diRuolo;
   if (diRuolo) return false;
-  return e.collection === tipo || (tipo === 'members' && e.collection === 'contatti');
+  return e.collection === tipo || (tipo === 'members' && ['contatti', 'riservati'].includes(e.collection));
 }
 function regFiltrate() { return _reg.voci.filter(e => regCorrisponde(e, _reg.tipo, _reg.chi)); }
 

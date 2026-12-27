@@ -250,6 +250,79 @@ describe('UNIT — contatti dei condomini separati al salvataggio', () => {
   });
 });
 
+// Audit 2026-12-27: nota riservata agli amministratori, campi ammessi nelle regole, migrazione.
+describe('UNIT — note riservate e campi ammessi', () => {
+  function conFirebase() {
+    const app = loadApp();
+    const scritte = [];
+    const doc = (_db, ...p) => ({ path: p.join('/'), id: p[p.length - 1] });
+    app._fb = conTransazione({ auth: { currentUser: { uid: 'u' } }, db: {}, doc, serverTimestamp: () => 'ORA', deleteField: () => 'TOGLI',
+      writeBatch: () => ({ set: (ref, data, opts) => scritte.push({ path: ref.path, data, merge: !!opts }), commit: async () => {} }),
+      getDoc: async () => ({ exists: () => false }) });
+    app.__set('state', { ...app.__get('state'), edificioAttivo: 1 });
+    return { app, scritte };
+  }
+  const leo = { id: 8, nome: 'Leo', appartamento: 'Int. 2', edificioId: 1 };
+  it('la nota va in riservati/, mai nella scheda; tolta la nota si aggiorna solo quel documento; eliminando va via anche lei', async () => {
+    const { app, scritte } = conFirebase();
+    app.setServerSnap('cm_condomini', [leo]);
+    await app.saveRecords('cm_condomini', [{ ...leo, disabled: true, disabledNote: null, notaRiservata: 'Motivo' }]);
+    assert.deepStrictEqual(scritte.map((s) => s.path).sort(), ['buildings/1/members/8', 'buildings/1/riservati/8']);
+    assert.ok(!('notaRiservata' in scritte.find((s) => s.path.includes('members')).data));
+    const r = scritte.find((s) => s.path.includes('riservati')).data;
+    assert.deepStrictEqual([r.notaRiservata, r.nome, r.emailLower], ['Motivo', undefined, undefined]);
+    scritte.length = 0;
+    app.setServerSnap('cm_condomini', [{ ...leo, notaRiservata: 'Motivo' }]);
+    await app.saveRecords('cm_condomini', [{ ...leo, notaRiservata: '' }]);
+    assert.deepStrictEqual(scritte.map((s) => [s.path, s.data.notaRiservata]), [['buildings/1/riservati/8', 'TOGLI']]);
+    scritte.length = 0;
+    app.setServerSnap('cm_condomini', [{ ...leo, notaRiservata: 'Motivo' }]);
+    await app.saveRecords('cm_condomini', []);
+    assert.ok(scritte.find((s) => s.path === 'buildings/1/riservati/8').data._deleted);
+  });
+  it('nessuna nota: nessun documento in più', async () => {
+    const { app, scritte } = conFirebase();
+    app.setServerSnap('cm_condomini', [leo]);
+    await app.saveRecords('cm_condomini', [{ ...leo, disabled: true, notaRiservata: '' }]);
+    assert.deepStrictEqual(scritte.map((s) => s.path), ['buildings/1/members/8']);
+  });
+  it('dividiNota: la parte del subentro resta, il testo scritto a mano si sposta', () => {
+    const { dividiNota } = require('../scripts/lib/note-migration');
+    assert.deepStrictEqual(dividiNota('Subentro: Carlo · Verdi dal 01/06/2027 · Trasloco'), { resta: 'Subentro: Carlo · Verdi dal 01/06/2027', riservata: 'Trasloco' });
+    assert.deepStrictEqual(dividiNota('Subentro: Carlo dal 01-06-2027'), { resta: 'Subentro: Carlo dal 01-06-2027', riservata: '' });
+    assert.deepStrictEqual(dividiNota('Trasferito'), { resta: '', riservata: 'Trasferito' });
+    assert.deepStrictEqual(dividiNota(null), { resta: '', riservata: '' });
+  });
+  it('ogni campo che la pagina scrive nei record è ammesso dalle regole (campiNoti)', () => {
+    const fs = require('fs'), path = require('path');
+    const regole = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8');
+    const noti = new Set(/'<\|\(\(([\w|]+)\)<\)\*'/.exec(regole)[1].split('|'));
+    const app = loadApp();
+    const schema = app.__get('RECORD_SCHEMA');
+    const attesi = [...Object.keys(schema.arrays), ...schema.text, ...app.__get('CAMPI_A_PARTE'), ...app.__get('CAMPI_ANNO_SPESA'), ...app.__get('CAMPI_ANNO_ENTRATA')];
+    // oggetti scritti per intero dalle schede: { id: …newId()…, …, edificioId … }
+    const dir = path.join(__dirname, '..', 'js', 'sezioni');
+    for (const f of ['condomini', 'documenti', 'entrate', 'fornitori', 'preventivo', 'scadenze', 'spese', 'vita']) {
+      const testo = fs.readFileSync(path.join(dir, f + '.js'), 'utf8').replace(/\/\/.*$/gm, '');
+      let n = 0;
+      for (const m of testo.matchAll(/\bid: ?[^,\n]*newId\(\)[^,]*,/g)) {
+        let livello = 1, i = m.index, chiave = '', corpo = '';
+        for (; i < testo.length && livello > 0; i++) {
+          const ch = testo[i];
+          if ('{[('.includes(ch)) livello++;
+          if ('}])'.includes(ch)) livello--;
+          if (livello === 1) corpo += ch;
+        }
+        for (const k of corpo.matchAll(/(?:^|,)\s*([A-Za-z_]\w*)\s*(?=[:,}]|$)/g)) { chiave = k[1]; attesi.push(chiave); }
+        n++;
+      }
+      assert.ok(n, f + ': nessun record trovato, il test va aggiornato');
+    }
+    const mancano = [...new Set(attesi)].filter((k) => !noti.has(k));
+    assert.deepStrictEqual(mancano, [], 'campi da aggiungere a campiNoti in firestore.rules');
+  });
+});
+
 // Correzioni dell'audit dei percorsi di clic (2026-10-16).
 describe('UNIT — percorsi di clic', () => {
   it('doppio clic: unClicAllaVolta esegue una volta sola finché non ha finito, poi riattiva il pulsante', async () => {
@@ -2867,7 +2940,9 @@ describe('UNIT — lotto A: subentro futuro, rappresentante, editor, millesimi, 
         assert.ok(!anna.disabled);
       } else {
         assert.ok(/^Subentro: Carlo/.test(anna.disabledNote), anna.disabledNote);
-        assert.ok(anna.disabledNote.includes('Trasloco'));
+        // la motivazione è riservata agli amministratori: non sta nella scheda che legge tutto il condominio
+        assert.ok(!anna.disabledNote.includes('Trasloco'));
+        assert.strictEqual(anna.notaRiservata, 'Trasloco');
       }
     }
     // chi non ha un subentro: nessuna domanda in più
@@ -3194,10 +3269,10 @@ describe('UNIT — lotto B: data di ingresso, serie con importo vecchio, tipi di
   describe('DAT-009: elenco dei tipi di allegato uguale in regole Firestore, regole Storage e pagina', () => {
     const root = path.join(__dirname, '..');
     const leggi = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
-    // regole Firestore: la quarta parte dell'espressione regolare di validAllegato (dopo l'ultimo "<("), a corrispondenza intera
+    // regole Firestore: la quarta parte dell'espressione regolare di formaAllegato (dopo l'ultimo "<("), a corrispondenza intera
     const daFirestore = () => {
-      const m = /function validAllegato\(a\) \{[\s\S]*?\.matches\(\s*"((?:[^"\\]|\\.)*)"\)/.exec(leggi('firestore.rules'));
-      assert.ok(m, 'validAllegato non trovata in firestore.rules');
+      const m = /function formaAllegato\(b\) \{[\s\S]*?\+ b \+ "((?:[^"\\]|\\.)*)";/.exec(leggi('firestore.rules'));
+      assert.ok(m, 'formaAllegato non trovata in firestore.rules');
       const lett = m[1].replace(/\\\\/g, '\\'); // dentro la stringa delle regole la barra è raddoppiata
       const mime = lett.slice(lett.lastIndexOf('<(') + 1);
       return new RegExp('^' + mime + '$');
