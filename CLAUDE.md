@@ -10,9 +10,10 @@ App web per la gestione dei condomini (neridarimini20.it). JavaScript semplice c
 
 ## Struttura
 - `index.html` carica `css/` e `js/`. `js/core/` ha il codice trasversale (`avvio.js` si carica per ultimo); ogni area funzionale ha il suo file in `js/sezioni/`; `azioni.js` e `schede.js` fanno solo da regia.
-- `functions/` ha un file per area (notifiche, permessi, profilo, limiti, controllo, backup, drive, drive-file). Tutte le funzioni stanno in `europe-west1` (da `REGIONI_CALLABLE`).
+- `functions/` ha un file per area (notifiche, avvisi-ruoli, permessi, ruolo, profilo, limiti, controllo, tecnologia, documenti, backup, drive, drive-file, file-citati); `index.js` contiene accessi e registro modifiche ed esporta tutto. Tutte le funzioni stanno in `europe-west1` (da `REGIONI_CALLABLE`).
 - `firestore.rules` e `storage.rules`: `appdata/{key}` è una **lista chiusa**. Ogni nuova chiave `cm_*` va aggiunta a mano agli elenchi di lettura e scrittura, e così ogni nuova collezione di `buildings/{id}`, e coperta da un test in `test/rules.spec.js`. Il margine delle 1000 espressioni è stretto: prova il caso peggiore.
 - Firebase Hosting (in preparazione, il sito è ancora su GitHub Pages): `scripts/prepara-sito.js` copia in `dist/` solo i file del sito, scegliendo la configurazione dal progetto. Un file nuovo fuori da `css/`, `js/`, `img/`, `fonts/` va aggiunto lì. Pubblicare sempre con `--only`: `firebase deploy` da solo pubblicherebbe anche il sito.
+- Librerie: `npm install nome@^x.y.z` può installare una versione più recente di quella scritta: rileggere la versione effettiva in `package-lock.json` prima di dichiararla. Gli `overrides` di `minimatch` e `glob` in `package.json` servono finché Mocha non li aggiorna.
 - `index.staging.html` è identico a `index.html` tranne la configurazione: non modificarlo a mano.
 - `qa/` test e banco di misura, `scripts/` strumenti e migrazioni, `quality/` profilo e report della squadra qualità (report ignorati da git).
 
@@ -34,6 +35,7 @@ La CI (`.github/workflows/test.yml`) esegue le quattro suite a ogni PR. I test g
 - Il deploy lo lancio io, con `--non-interactive` e **mai con `--force`**: prima staging (solo regole e storage), poi produzione. Se il deploy chiede di cancellare funzioni, fermati e chiedi.
 - Ordine sicuro: funzioni, poi le regole che **allargano** (nuova collezione, campo o spazio file), poi il merge; le regole che **restringono** solo dopo il merge e la cache di Pages (circa 10 minuti), altrimenti chi ha la pagina vecchia viene rifiutato.
 - Per la produzione chiedi sempre la conferma esplicita dell'utente in chat. Non leggere dati di produzione e non lanciare gli script `*-prod-*` (`inspect-prod-condomini`, `migrate-prod-roles`, `seed-prod-superadmin`).
+- Una sessione cloud non ha l'accesso a Firebase: prepara e prova la PR, le funzioni e le regole si pubblicano da una sessione sul PC.
 - Test distruttivi, prove di attacco e migrazioni di prova: solo su emulatori o staging.
 
 ## Regole del progetto da non dimenticare

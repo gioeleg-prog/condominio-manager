@@ -6,27 +6,23 @@ qualità valutata sul modello ISO/IEC 25010:2023.
 
 | Livello ISTQB | File | Cosa copre | Ambiente |
 |---|---|---|---|
-| Componente (statico, regole) | `test/rules.spec.js` | firestore.rules: 64 casi | emulatore Firestore |
-| Componente (unitario) | `qa/unit.spec.js` | calcoli, ricorrenze, id, CSV, escape | Node, nessun browser |
-| Integrazione | `qa/functions.spec.js` | Cloud Functions + regole, matrice ruoli, isolamento edifici, concorrenza | emulatori auth/firestore/functions |
+| Componente (statico, regole) | `test/rules.spec.js` | firestore.rules e storage.rules | emulatori Firestore e Storage |
+| Componente (unitario) | `qa/unit.spec.js`, `qa/assets.spec.js` | calcoli, ricorrenze, id, CSV, escape; file della pagina e file pubblicati | Node, nessun browser |
+| Integrazione | `qa/functions.spec.js` | Cloud Functions + regole, matrice ruoli, isolamento edifici, concorrenza | emulatori auth/firestore/functions/storage |
 | Sistema (E2E) | `qa/e2e/*.spec.js` (Playwright) | app reale in Chromium: ruoli, spese, conferme, subentro, tema, ricerca, telefono, accessibilità | Chromium + emulatori |
 
-I test che oggi **falliscono** sono intenzionali: documentano difetti reali
-(vedi report). Quando un difetto viene corretto, il relativo test diventa verde
-e resta come test di regressione.
+Tutti i test devono passare: uno rosso blocca l'unione. Se fallisce solo ogni tanto
+si cerca la causa, non si rilancia finché passa (es. BAK-01: aspettava troppo poco i
+trigger dei dati di esempio).
 
 ## Come eseguire
 
 ```bash
-npm test                 # regole Firestore (64)
+npm test                 # regole Firestore e Storage
 npm run test:unit        # logica di business
 npm run test:functions   # Cloud Functions su emulatori (avvio/arresto automatico)
 npm run test:e2e         # app nel browser (Playwright): emulatori, dati e pagina di prova automatici
 ```
-
-Prima volta sul computer: `npx playwright install chromium`. In caso di errore il
-rapporto con screenshot e registrazione è in `qa/out/e2e-risultati/`
-(`npx playwright show-trace <file trace.zip>`).
 
 Prima volta sul computer: `npx playwright install chromium`. Se un test nel
 browser fallisce, screenshot e registrazione sono in `qa/out/e2e-risultati/`
