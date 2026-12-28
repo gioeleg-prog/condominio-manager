@@ -12,6 +12,7 @@ App web per la gestione dei condomini (neridarimini20.it). JavaScript semplice c
 - `index.html` carica `css/` e `js/`. `js/core/` ha il codice trasversale (`avvio.js` si carica per ultimo); ogni area funzionale ha il suo file in `js/sezioni/`; `azioni.js` e `schede.js` fanno solo da regia.
 - `functions/` ha un file per area (notifiche, permessi, profilo, limiti, controllo, backup, drive, drive-file). Tutte le funzioni stanno in `europe-west1` (da `REGIONI_CALLABLE`).
 - `firestore.rules` e `storage.rules`: `appdata/{key}` è una **lista chiusa**. Ogni nuova chiave `cm_*` va aggiunta a mano agli elenchi di lettura e scrittura, e così ogni nuova collezione di `buildings/{id}`, e coperta da un test in `test/rules.spec.js`. Il margine delle 1000 espressioni è stretto: prova il caso peggiore.
+- Firebase Hosting (in preparazione, il sito è ancora su GitHub Pages): `scripts/prepara-sito.js` copia in `dist/` solo i file del sito, scegliendo la configurazione dal progetto. Un file nuovo fuori da `css/`, `js/`, `img/`, `fonts/` va aggiunto lì. Pubblicare sempre con `--only`: `firebase deploy` da solo pubblicherebbe anche il sito.
 - `index.staging.html` è identico a `index.html` tranne la configurazione: non modificarlo a mano.
 - `qa/` test e banco di misura, `scripts/` strumenti e migrazioni, `quality/` profilo e report della squadra qualità (report ignorati da git).
 

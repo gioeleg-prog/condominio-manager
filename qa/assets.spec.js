@@ -65,3 +65,34 @@ describe('FILE DELLA PAGINA — css/ e js/', () => {
     assert.deepStrictEqual(precaricati, importati);
   });
 });
+
+// Firebase Hosting: scripts/prepara-sito.js e la sezione "hosting" di firebase.json.
+describe('FILE PUBBLICATI — Firebase Hosting', () => {
+  const { prepara, PROGETTI } = require('../scripts/prepara-sito');
+  const con = (progetto, fn) => {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'sito-'));
+    try { prepara(progetto, dir); fn(dir, fs.readdirSync(dir, { recursive: true }).map((f) => String(f).split(path.sep).join('/'))); }
+    finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
+  for (const [progetto, { pagina, config }] of Object.entries(PROGETTI)) {
+    it(`${progetto}: solo i file del sito, con la sua pagina e la sua configurazione`, () => con(progetto, (dir, file) => {
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['css', 'fonts', 'img', 'index.html', 'js', 'manifest.webmanifest']);
+      const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+      assert.strictEqual(html, read(pagina));
+      for (const { file: f } of refs(html)) assert.ok(file.includes(f), 'manca ' + f);
+      assert.deepStrictEqual(file.filter((f) => /^js\/config/.test(f)), [config]);
+    }));
+  }
+  it('progetto sconosciuto o mancante: si ferma senza preparare nulla', () => {
+    for (const p of [undefined, '', 'demo-qa', 'toString']) assert.throws(() => prepara(p, '/percorso/che/non/esiste'), /non riconosciuto/);
+  });
+  it('firebase.json pubblica solo dist/, preparata ogni volta, e vieta i riquadri; la pagina non resta in cache', () => {
+    const { hosting } = JSON.parse(read('firebase.json'));
+    assert.strictEqual(hosting.public, 'dist');
+    assert.deepStrictEqual(hosting.predeploy, ['node scripts/prepara-sito.js']);
+    const di = (s) => Object.fromEntries(hosting.headers.find((h) => h.source === s).headers.map((h) => [h.key, h.value]));
+    assert.strictEqual(di('**')['X-Frame-Options'], 'DENY');
+    assert.match(di('**')['Content-Security-Policy'], /frame-ancestors 'none'/);
+    for (const s of ['/', '/index.html']) assert.strictEqual(di(s)['Cache-Control'], 'no-cache');
+  });
+});
