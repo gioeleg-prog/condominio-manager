@@ -141,7 +141,7 @@ async function chiamaInviaEmail(dati) {
 }
 
 function esitoInvio(r) {
-  const parti = [`✅ Email inviata a ${r.inviati} ${r.inviati === 1 ? 'condomino' : 'condomini'}`];
+  const parti = [`${r.inviati ? '✅' : '⚠️'} Email inviata a ${r.inviati} ${r.inviati === 1 ? 'condomino' : 'condomini'}`];
   if (r.esclusi?.length) parti.push(`${r.esclusi.length} esclusi (${r.esclusi.map(e => e.nome + ': ' + e.motivo).join(', ')})`);
   if (r.errori?.length) parti.push(`${r.errori.length} non riuscite (${r.errori.map(e => e.nome).join(', ')})`);
   return parti.join('; ') + '.' + (r.simulata ? ' (Ambiente di prova: nessuna email reale.)' : '');
@@ -335,14 +335,20 @@ function disegnaStoricoEmail() {
   const voci = _storicoEmail.voci;
   box.innerHTML = voci.length ? `<ul class="storico-email">${voci.map(v => {
     const quando = v.creatoIl?.toDate ? v.creatoIl.toDate() : null;
-    const nomi = (v.destinatari || []).map(x => x.nome).filter(Boolean);
     const ok = v.stato === 'inviata' || v.stato === 'simulata';
+    // Chi non è stato raggiunto non va elencato fra chi l'ha ricevuta.
+    const falliti = v.errori || [];
+    const nomi = (v.destinatari || []).filter(x => !falliti.some(e => String(e.id) === String(x.id))).map(x => x.nome).filter(Boolean);
+    const persone = [
+      nomi.length ? `<p>${esc(nomi.join(', '))}</p>` : '',
+      falliti.length ? `<p class="hint">Non raggiunti: ${esc(falliti.map(e => (e.nome || e.id) + (e.errore ? ' (' + e.errore + ')' : '')).join(', '))}</p>` : '',
+      (v.esclusi || []).length ? `<p class="hint">Esclusi: ${esc(v.esclusi.map(e => e.nome + ' (' + e.motivo + ')').join(', '))}</p>` : ''].join('');
     return `<li>
       <div class="se-riga"><span class="badge ${ok ? 'badge-green' : v.stato === 'errore' ? 'badge-red' : 'badge-amber'}">${esc(STATI_INVIO[v.stato] || v.stato || '')}</span>
         <strong>${esc(ETICHETTE_INVIO[v.tipo] || v.tipo || '')}</strong> · ${esc(v.oggetto || '')}</div>
       <div class="se-dett">${quando ? esc(quando.toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })) : ''} · ${v.n || 0} ${v.n === 1 ? 'destinatario' : 'destinatari'}${v.allegato ? ' · allegato ' + esc(v.allegato) : ''}</div>
       ${v.stato === 'bloccata' && v.errore ? `<div class="se-dett">${esc(v.errore)}</div>` : ''}
-      ${nomi.length ? `<details><summary>Chi l'ha ricevuta</summary><p>${esc(nomi.join(', '))}</p>${(v.esclusi || []).length ? `<p class="hint">Esclusi: ${esc(v.esclusi.map(e => e.nome + ' (' + e.motivo + ')').join(', '))}</p>` : ''}</details>` : ''}
+      ${nomi.length || falliti.length ? `<details><summary>${ok || v.stato === 'in parte' ? "Chi l'ha ricevuta" : 'Destinatari'}</summary>${persone}</details>` : ''}
     </li>`; }).join('')}</ul>` : '<p class="hint">Nessuna email inviata finora.</p>';
 }
 

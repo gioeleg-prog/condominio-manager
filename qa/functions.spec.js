@@ -527,6 +527,10 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
     before(async function () { this.timeout(250000); await codaSmaltita(); });
     const bucket = () => getStorage().bucket('demo-qa.appspot.com');
     it('BAK-01 backup, database svuotato, ripristino: dati identici e nessun falso evento di audit', async () => {
+      // Il seed di questo test ha appena accodato i suoi trigger: se la voce "creata" di cm_config arrivasse nel registro
+      // dopo lo svuotamento sembrerebbe generata dal ripristino (falso allarme, circa 1 volta su 6).
+      assert.ok(await waitFor(async () => (await auditOf('cm_config')).length > 0, 60000), 'voce del seed non arrivata');
+      await codaSmaltita();
       const prima = (await admin.doc('buildings/1/expenses/1003').get()).data();
       const res = await backupLib.runBackup(admin, bucket());
       assert.ok(res.docs > 40, 'backup troppo piccolo: ' + res.docs);
@@ -1247,6 +1251,30 @@ describe('INTEGRAZIONE — email ai condomini', function () {
     assert.strictEqual(await _test.inviaPromemoriaRate(), 0);
     const dopo = (await admin.doc(`buildings/1/invii/auto_rata_7001_${fra3}`).get()).data();
     assert.deepStrictEqual([dopo.stato, dopo.tentativi, dopo.errore], ['simulata', 2, undefined]);
+  });
+  it('email collettiva con un indirizzo rifiutato: lo storico dice "in parte" e chi non è stato raggiunto', async () => {
+    // notifiche.js come in produzione, ma con un trasporto che scrive in memoria: nessuna connessione, nessuna email.
+    const nodemailer = fnReq('nodemailer'), file = fnReq.resolve('./notifiche');
+    const vero = nodemailer.createTransport, ambiente = { ...process.env }, inCache = require.cache[file];
+    nodemailer.createTransport = () => vero({ streamTransport: true, buffer: true });
+    delete process.env.FUNCTIONS_EMULATOR; process.env.GMAIL_APP_PASSWORD = 'finta';
+    delete require.cache[file];
+    try {
+      const { _test } = fnReq('./notifiche');
+      const p = (id, email) => ({ id, nome: 'Nome ' + id, email });
+      const manda = async (nome, destinatari) => {
+        const r = await _test.inviaCollettiva('1', nome, { destinatari, oggetto: 'Prova', html: '<p>x</p>', testo: 'x', info: { tipo: 'avviso' } });
+        const v = (await admin.doc('buildings/1/invii/' + nome).get()).data();
+        return [r.inviati, v.stato, v.errori.map((e) => e.nome)];
+      };
+      assert.deepStrictEqual(await manda('coll_ok', [p('a', 'a@qa.test'), p('b', 'b@qa.test')]), [2, 'inviata', []]);
+      assert.deepStrictEqual(await manda('coll_parte', [p('a', 'a@qa.test'), p('b', 'b@qa..test')]), [1, 'in parte', ['Nome b']]);
+      assert.deepStrictEqual(await manda('coll_no', [p('b', 'b@qa..test')]), [0, 'errore', ['Nome b']]);
+    } finally {
+      nodemailer.createTransport = vero;
+      for (const k of ['FUNCTIONS_EMULATOR', 'GMAIL_APP_PASSWORD']) { if (ambiente[k] === undefined) delete process.env[k]; else process.env[k] = ambiente[k]; }
+      if (inCache) require.cache[file] = inCache; else delete require.cache[file];
+    }
   });
   it('promemoria riuscito in parte: si riprende solo per chi non l\'ha ricevuto, e non all\'infinito', async () => {
     process.env.FUNCTIONS_EMULATOR = 'true';
