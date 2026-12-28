@@ -5776,3 +5776,28 @@ describe('UNIT — copie e file senza scheda (audit 2026-12-27, gruppo 13)', () 
     assert.deepStrictEqual(JSON.parse(JSON.stringify(scritte)), [['1', 'millesimi', { attivo: true, aggiornatoDa: 'io', aggiornatoIl: 'TS' }]]);
   });
 });
+
+describe('UNIT — storico delle email: chi non è stato raggiunto', () => {
+  const disegna = (voce) => {
+    const app = loadApp();
+    const box = { innerHTML: '' };
+    app.document.getElementById = (id) => (id === 'email-storico' ? box : null);
+    app.__set('_storicoEmail', { at: 0, voci: [{ tipo: 'avviso', oggetto: 'Prova', n: 2, destinatari: [{ id: 1, nome: 'Anna' }, { id: 2, nome: 'Bruno' }], ...voce }] });
+    app.disegnaStoricoEmail();
+    return box.innerHTML;
+  };
+  it('"in parte": il non raggiunto sta a parte, non fra chi l\'ha ricevuta; testo con escape', () => {
+    const html = disegna({ stato: 'in parte', errori: [{ id: 2, nome: 'Bruno', errore: 'Indirizzo <b>' }] });
+    assert.match(html, /Chi l'ha ricevuta<\/summary><p>Anna<\/p>/);
+    assert.match(html, /Non raggiunti: Bruno \(Indirizzo &lt;b&gt;\)/);
+  });
+  it('"inviata": elenco come prima; "errore": non dice che qualcuno l\'ha ricevuta', () => {
+    assert.match(disegna({ stato: 'inviata' }), /Chi l'ha ricevuta<\/summary><p>Anna, Bruno<\/p><\/details>/);
+    assert.ok(!/ricevuta/.test(disegna({ stato: 'errore' })));
+  });
+  it('messaggio dopo l\'invio: segno di spunta solo se qualcuno è stato raggiunto', () => {
+    const app = loadApp();
+    assert.match(app.esitoInvio({ inviati: 1, errori: [{ nome: 'Bruno' }] }), /^✅ .*1 non riuscite \(Bruno\)/);
+    assert.match(app.esitoInvio({ inviati: 0, errori: [{ nome: 'Bruno' }] }), /^⚠️ /);
+  });
+});
