@@ -7,9 +7,12 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 
+// Il sito sta in progetti suoi, sul piano gratuito e senza carta: Hosting non può generare addebiti. Dati, accessi e
+// funzioni restano nei progetti di sempre, indicati dalla configurazione. Quei progetti non compaiono qui apposta:
+// pubblicarci il sito per sbaglio si ferma subito.
 const PROGETTI = {
-  'condominio-manager-9e99a': { pagina: 'index.html', config: 'js/config.js' },
-  'neridarimini-staging': { pagina: 'index.staging.html', config: 'js/config.staging.js' },
+  'neridarimini-sito': { pagina: 'index.html', config: 'js/config.js' },
+  'neridarimini-sito-prova': { pagina: 'index.staging.html', config: 'js/config.staging.js' },
 };
 const CARTELLE = ['css', 'js', 'img', 'fonts'];
 const FILE = ['manifest.webmanifest'];

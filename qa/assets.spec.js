@@ -83,6 +83,15 @@ describe('FILE PUBBLICATI — Firebase Hosting', () => {
       assert.deepStrictEqual(file.filter((f) => /^js\/config/.test(f)), [config]);
     }));
   }
+  it('i progetti del sito sono separati da quelli dei dati, che restano nella configurazione', () => {
+    const dati = { 'neridarimini-sito': 'condominio-manager-9e99a', 'neridarimini-sito-prova': 'neridarimini-staging' };
+    assert.deepStrictEqual(Object.keys(PROGETTI).sort(), Object.keys(dati).sort());
+    for (const [sito, progetto] of Object.entries(dati)) {
+      const conf = read(PROGETTI[sito].config);
+      assert.ok(conf.includes(`projectId: "${progetto}"`) && conf.includes(`authDomain: "${progetto}.firebaseapp.com"`), sito);
+      assert.throws(() => prepara(progetto, '/percorso/che/non/esiste'), /non riconosciuto/);
+    }
+  });
   it('progetto sconosciuto o mancante: si ferma senza preparare nulla', () => {
     for (const p of [undefined, '', 'demo-qa', 'toString']) assert.throws(() => prepara(p, '/percorso/che/non/esiste'), /non riconosciuto/);
   });

@@ -1,6 +1,6 @@
 [
   {
-    "origin": ["https://neridarimini20.it"],
+    "origin": ["https://neridarimini20.it", "https://neridarimini-sito-prova.web.app"],
     "method": ["GET"],
     "maxAgeSeconds": 3600,
     "responseHeader": ["Content-Type"]
