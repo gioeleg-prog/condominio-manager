@@ -149,14 +149,28 @@ async function riprendiStorico(buildingId, idLog) {
   });
 }
 
+// Ritorna gli indirizzi rifiutati subito (malformati o respinti dal server di posta): se almeno uno è accettato
+// sendMail non dà errore. Una casella inesistente che il server scopre dopo torna invece come email al mittente.
 async function spedisci({ a, ccn, oggetto, html, testo, allegati }) {
-  if (EMULATORE) return;
-  await trasporto().sendMail({
+  if (EMULATORE) return [];
+  const esito = await trasporto().sendMail({
     from: `"Condominio Manager" <${MITTENTE}>`,
     to: a || MITTENTE,
     bcc: ccn && ccn.length ? ccn : undefined,
     subject: unaRiga(oggetto, 160), html, text: testo,
     attachments: (allegati || []).map((x) => ({ filename: x.nome, content: x.contenuto, contentType: 'application/pdf' })),
+  });
+  return (esito?.rejected || []).map(String);
+}
+
+// Dagli indirizzi rifiutati alle persone. Un indirizzo che non si riconosce (la libreria può riscriverlo, es. un
+// dominio con accenti) resta nell'elenco con il suo testo: meglio un nome poco chiaro che un "inviata" falso.
+function nonRaggiunti(destinatari, rifiutati) {
+  const errore = 'Indirizzo email rifiutato';
+  const uguale = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  return [...new Set(rifiutati)].flatMap((r) => {
+    const chi = destinatari.filter((d) => uguale(d.email, r));
+    return chi.length ? chi.map((d) => ({ id: d.id, nome: d.nome, errore })) : [{ id: null, nome: unaRiga(r, 200), errore }];
   });
 }
 
@@ -178,9 +192,11 @@ async function inviaCollettiva(buildingId, idLog, { destinatari, esclusi = [], o
   const bloccata = await nelLimite(ref, buildingId, destinatari.length, true);
   if (bloccata) return bloccata;
   try {
-    await spedisci({ ccn: destinatari.map((d) => d.email), oggetto, html, testo, allegati });
-    await ref.update({ stato: EMULATORE ? 'simulata' : 'inviata', inviataIl: FieldValue.serverTimestamp() });
-    return { inviati: destinatari.length };
+    const errori = nonRaggiunti(destinatari, await spedisci({ ccn: destinatari.map((d) => d.email), oggetto, html, testo, allegati }));
+    const inviati = Math.max(0, destinatari.length - errori.length);
+    await ref.update({ stato: errori.length ? (inviati ? 'in parte' : 'errore') : (EMULATORE ? 'simulata' : 'inviata'),
+      errori, inviataIl: FieldValue.serverTimestamp() });
+    return { inviati, errori };
   } catch (e) {
     await ref.update({ stato: 'errore', errore: unaRiga(e.message, 300) });
     throw e;
@@ -337,7 +353,7 @@ async function inviaDaApp(request) {
       testo: `${edificio}\n\n${oggetto}\n\n${messaggio}\n\nIn allegato: ${allegato.nome}\n\n${SITO}`,
       info: { ...info, tipo: 'rendiconto' },
     }));
-    return { inviati: r.inviati || 0, esclusi, simulata: EMULATORE };
+    return { inviati: r.inviati || 0, errori: r.errori || [], esclusi, simulata: EMULATORE };
   }
 
   if (d.tipo === 'estratti' || d.tipo === 'promemoria') {
@@ -512,4 +528,4 @@ exports.promemoriaRate = onSchedule({ schedule: '0 8 * * *', timeZone: 'Europe/R
 // Per gli avvisi al Super Admin (controllo.js).
 exports.posta = { GMAIL_APP_PASSWORD, EMULATORE, spedisci, pagina, escHtml, unaRiga, emailValida, dataTraGiorni, ingressoFuturo, uscitaArrivata };
 
-exports._test = { inviaPromemoriaRate, inviaPromemoriaScadenze, promemoriaDovuto, inviaSingole, inviaDaApp, motivoEsclusione, dataTraGiorni, ingressoFuturo, uscitaArrivata, contenuto, unaRiga };
+exports._test = { inviaPromemoriaRate, inviaPromemoriaScadenze, promemoriaDovuto, inviaSingole, inviaCollettiva, nonRaggiunti, inviaDaApp, motivoEsclusione, dataTraGiorni, ingressoFuturo, uscitaArrivata, contenuto, unaRiga };
