@@ -794,6 +794,56 @@ describe('INTEGRAZIONE — modello per edificio su emulatori', function () {
       await new Promise((r) => setTimeout(r, 4000));
       assert.deepStrictEqual(await claimsOf('u-member1'), { role: 'editor', buildingId: '1' });
     });
+    // Due schede collegate allo stesso account nello stesso condominio: una vecchia chiusa e una nuova attiva.
+    // La vecchia non deve togliere i permessi che dà la nuova (emerso da FT-AUTH-15, rosso solo ogni tanto).
+    const dueSchede = async (uid, vecchia, nuova, edificio = '1') => {
+      const ora = new Date(), rif = admin.doc(`buildings/1/members/${vecchia}`), prima = (await rif.get()).data();
+      await admin.doc(`buildings/${edificio}/members/140`).set({ id: 140, nome: 'Scheda nuova', appartamento: 'Int. 9', edificioId: Number(edificio), isAdmin: false, canEdit: false, superAdmin: false, uid,
+        _createdAt: ora, _createdBy: 'u-super', _updatedAt: ora, _updatedBy: 'u-super', _deleted: false, ...nuova });
+      await rif.update({ disabled: true, _updatedBy: 'u-super', _updatedAt: new Date() });
+      return { rif, prima };
+    };
+    it('PERM-10 vecchia scheda chiusa, nuova attiva: né il trigger né il controllo notturno tolgono i permessi', async () => {
+      const { rif, prima } = await dueSchede('u-editor1', 102, { canEdit: true });
+      await codaSmaltita();
+      const token = (await adminAuth().getUser('u-editor1')).tokensValidAfterTime;
+      await permessi().allineaPermessi(rif, prima);
+      assert.deepStrictEqual(await claimsOf('u-editor1'), { role: 'editor', buildingId: '1' }, 'tolti dal trigger');
+      await permessi().revocaUsciti();
+      assert.deepStrictEqual(await claimsOf('u-editor1'), { role: 'editor', buildingId: '1' }, 'tolti dal controllo notturno');
+      // Account scollegato dalla vecchia scheda: vale ancora la nuova.
+      await rif.update({ uid: null, _updatedAt: new Date() });
+      await permessi().allineaPermessi(rif, prima);
+      assert.deepStrictEqual(await claimsOf('u-editor1'), { role: 'editor', buildingId: '1' }, 'tolti scollegando la vecchia scheda');
+      assert.strictEqual((await adminAuth().getUser('u-editor1')).tokensValidAfterTime, token, 'token revocati senza motivo');
+    });
+    it('PERM-11 amministratore disattivato con una seconda scheda di sola lettura: scende a member, non resta amministratore', async () => {
+      const { rif, prima } = await dueSchede('u-admin1', 101, {});
+      await permessi().allineaPermessi(rif, prima);
+      assert.deepStrictEqual(await claimsOf('u-admin1'), { role: 'member', buildingId: '1' });
+      // Stesso esito dal controllo notturno, anche se il ruolo risulta assegnato dopo l'ultima scrittura delle schede.
+      await codaSmaltita();
+      await adminAuth().setCustomUserClaims('u-admin1', { role: 'adminEdificio', buildingId: '1' });
+      await admin.doc('roles/u-admin1').set({ role: 'adminEdificio', buildingId: '1', updatedAt: new Date() });
+      await permessi().revocaUsciti();
+      assert.deepStrictEqual(await claimsOf('u-admin1'), { role: 'member', buildingId: '1' });
+    });
+    it('PERM-12 seconda scheda chiusa, eliminata o di un altro condominio: i permessi si perdono', async () => {
+      for (const [nuova, edificio] of [[{ disabled: true }, '1'], [{ _deleted: true }, '1'], [{ dataUscita: '2026-01-01' }, '1'], [{}, '2']]) {
+        await seed();
+        const { rif, prima } = await dueSchede('u-editor1', 102, nuova, edificio);
+        await permessi().allineaPermessi(rif, prima);
+        assert.ok(!(await claimsOf('u-editor1')).role, 'permessi rimasti con ' + JSON.stringify(nuova) + ' in ' + edificio);
+      }
+    });
+    it('PERM-13 ruolo assegnato dopo la chiusura della vecchia scheda: un suo trigger in ritardo non lo abbassa', async () => {
+      const { rif, prima } = await dueSchede('u-editor1', 102, {});
+      await codaSmaltita();
+      const r = await (await as('superadmin@qa.test')).call('setUserRole', { targetUid: 'u-editor1', role: 'editor', buildingId: '1' });
+      assert.ok(r.ok, r.message);
+      await permessi().allineaPermessi(rif, prima);
+      assert.deepStrictEqual(await claimsOf('u-editor1'), { role: 'editor', buildingId: '1' });
+    });
   });
 
   // Audit 2026-12-27: i permessi stanno fuori dal database, quindi un ripristino non li riporta indietro da solo.

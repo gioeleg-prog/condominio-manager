@@ -63,6 +63,27 @@ function togliPermessi(uid, buildingId, actor) {
   return riduciPermessi(uid, buildingId, null, actor);
 }
 
+// Una scheda chiusa non toglie i permessi che la persona ha da un'altra scheda attiva dello stesso condominio
+// (es. vecchia disattivata e nuova collegata allo stesso account): scende al ruolo più alto delle schede attive,
+// stesso criterio di ruolo.js, e li perde solo se non ne resta nessuna. Contano solo le schede già collegate
+// (uid), che un amministratore non può collegarsi da sé. Con "chiusa" (data dell'ultima scrittura della
+// scheda chiusa, solo dal trigger) un ruolo assegnato dopo l'ultima scrittura di entrambe le schede resta, come in allineaPermessi.
+async function permessiDaAltreSchede(uid, membri, actor, opzioni = {}) {
+  const buildingId = membri.parent.id;
+  const attive = (await membri.where('uid', '==', uid).get()).docs.map((d) => d.data()).filter((m) => membroAttivo(m, opzioni.oggi));
+  if (!attive.length) return togliPermessi(uid, buildingId, actor);
+  const migliore = attive.reduce((a, m) => (LIVELLO[ruoloDa(m)] > LIVELLO[ruoloDa(a)] ? m : a));
+  if ('chiusa' in opzioni && await assegnatoDopo(uid, opzioni.chiusa, migliore._updatedAt)) return false;
+  return riduciPermessi(uid, buildingId, ruoloDa(migliore), actor);
+}
+
+// Il ruolo dell'account è stato assegnato dopo tutte le date indicate? Senza una data certa: no.
+async function assegnatoDopo(uid, ...date) {
+  const ruolo = await db().collection('roles').doc(uid).get().catch(() => null);
+  const assegnato = ruolo?.exists ? ruolo.data().updatedAt : null;
+  return !!assegnato?.toMillis && date.every((d) => d?.toMillis && assegnato.toMillis() > d.toMillis());
+}
+
 // Ogni modifica di un condomino (disattivazione, subentro, cambio ruolo,
 // cancellazione logica, uscita) allinea subito i permessi del suo account. Il
 // trigger (auditTrail in index.js) parte dopo una scrittura che le rules
@@ -77,18 +98,16 @@ async function allineaPermessi(ref, before) {
   const now = snap.data();
   const buildingId = ref.parent.parent.id;
   const actor = now._updatedBy || 'sistema'; // l'autore è chi ha firmato la scrittura (audit 2026-10-24)
-  // Account scollegato dal record (solo il superAdmin può farlo): perde i permessi.
-  if (before?.uid && before.uid !== now.uid) await togliPermessi(before.uid, buildingId, actor);
+  // Account scollegato dal record (solo il superAdmin può farlo): perde i permessi, salvo un'altra scheda attiva.
+  const altre = (uid) => permessiDaAltreSchede(uid, ref.parent, actor, { chiusa: now._updatedAt });
+  if (before?.uid && before.uid !== now.uid) await altre(before.uid);
   if (!now.uid) return;
-  if (!membroAttivo(now)) await togliPermessi(now.uid, buildingId, actor);
+  if (!membroAttivo(now)) await altre(now.uid);
   else {
     // Un ruolo assegnato con setUserRole DOPO l'ultima scrittura del record
     // non si riduce: un trigger in ritardo leggerebbe il record ancora vecchio
     // e annullerebbe la promozione (audit 2026-10-24, ADV-TECH-005).
-    const ruolo = await db().collection('roles').doc(now.uid).get().catch(() => null);
-    const assegnato = ruolo?.exists ? ruolo.data().updatedAt : null;
-    const scritto = now._updatedAt;
-    if (assegnato?.toMillis && scritto?.toMillis && assegnato.toMillis() > scritto.toMillis()) return;
+    if (await assegnatoDopo(now.uid, now._updatedAt)) return;
     await riduciPermessi(now.uid, buildingId, ruoloDa(now), actor);
   }
 }
@@ -134,7 +153,7 @@ async function revocaUsciti(oggi = dataTraGiorni(0)) {
     const m = d.data();
     if (!m.uid || membroAttivo(m, oggi)) continue;
     const buildingId = d.ref.parent.parent.id;
-    if (!await togliPermessi(m.uid, buildingId, 'permessiUsciti')) continue;
+    if (!await permessiDaAltreSchede(m.uid, d.ref.parent, 'permessiUsciti', { oggi })) continue;
     n++;
     // Un amministratore arrivato alla data di uscita: nessuno scrive la sua scheda quel giorno, l'avviso parte da qui.
     if (m.isAdmin === true) await avvisaRuolo({ id: `uscita_${buildingId}_${d.id}_${oggi}`, buildingId, persona: m.nome, attore: 'sistema (data di uscita arrivata)', nominato: false });
