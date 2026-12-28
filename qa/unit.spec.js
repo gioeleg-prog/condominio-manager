@@ -1890,12 +1890,15 @@ describe('UNIT — salvataggi: coda dopo un rifiuto, subentro e reset a conferma
     assert.ok(!ko.app.__alerts.some((m) => /^✅ Subentro registrato/.test(m)));
     assert.ok(ko.app.__alerts.some((m) => /NON sono passate/.test(m)), ko.app.__alerts.join('|'));
   });
-  it('QA-CONS-003: lo svuotamento dei dati dell\'edificio annuncia il successo solo se ogni sezione è confermata', async () => {
-    for (const [rifiutata, atteso] of [[null, /^✅ Dati di/], ['cm_entrate', /NON completo: entrate/]]) {
+  it('QA-CONS-003: lo svuotamento dei dati dell\'edificio annuncia il successo solo se ogni sezione è confermata e sul server non resta nulla', async () => {
+    for (const [rifiutata, atteso, dopo] of [[null, /^✅ Dati di/, {}], ['cm_entrate', /NON completo: .*entrate/, {}], ['nessuna', /NON completo: .*lavori/, { cm_lavori: [{ id: 9, edificioId: 1 }] }]]) {
       const app = loadApp();
       app.__set('state', { ...app.__get('state'), edificioAttivo: 1, edifici: [{ id: 1, nome: 'Casa' }], user: { id: 900, superAdmin: true },
         spese: [{ id: 1, edificioId: 1 }], entrate: [{ id: 2, edificioId: 1 }], fornitori: [], bacheca: [], verbali: [], lavori: [], delibere: [], scadenze: [{ id: 3, edificioId: 1 }] });
-      app.save = (k) => Promise.resolve(k !== rifiutata);
+      app.save = (k, v, o) => { assert.strictEqual(o.aBlocchi, true, 'anche oltre 400 voci'); return Promise.resolve(k !== rifiutata); };
+      let riletto = 0;
+      app.fbLoadBuildings = async (_p, o) => { riletto++; return o?.soloLettura ? { perKey: dopo } : undefined; };
+      app.applyLoadedDataFromCache = () => {}; app.azzeraBozzePreventivo = async () => {};
       app.setState = (p) => app.__set('state', { ...app.__get('state'), ...p });
       app.chiedi = async () => true;
       app.chiediTesto = async () => 'RESET';
@@ -1905,6 +1908,7 @@ describe('UNIT — salvataggi: coda dopo un rifiuto, subentro e reset a conferma
       app.bindAzioniImpostazioni();
       await bottoni['btn-reset'].onclick();
       assert.ok(app.__alerts.some((m) => atteso.test(m)), (rifiutata || 'tutte ok') + ': ' + app.__alerts.join('|'));
+      assert.strictEqual(riletto, 2, 'si rilegge prima e dopo');
       if (rifiutata) assert.ok(!app.__alerts.some((m) => /^✅ Dati di/.test(m)));
     }
   });
@@ -5710,5 +5714,65 @@ describe('UNIT — audit 2026-12-27: modifiche altrui subito dopo il salvataggio
       const tot = dopo.reduce((a, e) => a + (Number(e.importo) || 0), 0);
       assert.ok(Math.abs(tot - 2400) <= 0.05, pagate + ' ' + giorno + ': ' + tot);
     }
+  });
+});
+
+describe('UNIT — copie e file senza scheda (audit 2026-12-27, gruppo 13)', () => {
+  const F = (n, s = 'allegati') => 'buildings/1/' + s + '/' + n;
+  const ORA = Date.parse('2026-12-27T12:00:00Z'), vecchio = '2026-11-01T10:00:00Z';
+  // Archivio e schede finti: raccolte = { 'buildings/1/expenses': [record] }.
+  const finto = (raccolte, file) => {
+    const via = [];
+    const fb = { db: {}, storage: {}, collection: (_d, ...p) => p.join('/'), ref: (_s, p) => p,
+      getDocsFromServer: async (p) => { const l = raccolte[p]; if (l instanceof Error) throw l; return { docs: (l || []).map((r) => ({ id: String(r.id), data: () => r })) }; },
+      listAll: async (p) => ({ items: Object.keys(file).filter((f) => f.startsWith(p + '/')).map((f) => ({ fullPath: f, name: f.split('/').pop() })) }),
+      getMetadata: async (f) => ({ size: 10, timeCreated: file[f.fullPath], contentType: 'application/pdf' }),
+      deleteObject: async (p) => { via.push(p); delete file[p]; } };
+    const app = loadApp(); app._fb = app.window._fb = fb;
+    return { app, via, raccolte, file };
+  };
+  const base = () => finto({ buildings: [{ id: 1 }, { id: 2 }],
+    'buildings/1/expenses': [{ id: 1, allegati: [{ storagePath: F('1_usato.pdf') }] }, { id: 2, _deleted: true, allegati: [{ storagePath: F('2_eliminata.pdf') }, { storagePath: F('1_usato.pdf') }] }],
+    'buildings/1/documents': [{ id: 3, allegati: [{ storagePath: F('3_polizza.pdf', 'documenti') }] }],
+    'buildings/2/works': [{ id: 4, allegati: [{ storagePath: F('4_altrove.pdf') }] }] },
+  { [F('1_usato.pdf')]: vecchio, [F('2_eliminata.pdf')]: vecchio, [F('3_polizza.pdf', 'documenti')]: vecchio, [F('4_altrove.pdf')]: vecchio,
+    [F('5_perso.pdf')]: '2026-10-01T10:00:00Z', [F('6_recente.pdf')]: '2026-12-25T10:00:00Z' });
+
+  it('185: elenca solo i file che nessuna scheda viva cita, di nessun condominio; quelli recenti si contano e basta', async () => {
+    const o = await base().app.cercaFileOrfani(1, ORA);
+    assert.deepStrictEqual(Array.from(o.file, (f) => [f.nome, f.motivo]), [['perso.pdf', 'nessuna scheda'], ['eliminata.pdf', 'scheda eliminata']]);
+    assert.strictEqual(o.recenti, 1);
+  });
+  it('185: se una raccolta non si legge ci si ferma, non si dichiara orfano nulla', async () => {
+    const p = base(); p.raccolte['buildings/2/works'] = new Error('rete');
+    await assert.rejects(p.app.cercaFileOrfani(1, ORA), /rete/);
+    await assert.rejects(p.app.eliminaFileOrfani(1, [F('5_perso.pdf')]), /rete/);
+    assert.deepStrictEqual(p.via, []);
+  });
+  it('185: prima di eliminare si ricontrolla: un file tornato in uso resta', async () => {
+    const p = base();
+    p.raccolte['buildings/1/minutes'] = [{ id: 9, allegati: [{ storagePath: F('5_perso.pdf') }] }];
+    const e = await p.app.eliminaFileOrfani(1, [F('5_perso.pdf'), F('2_eliminata.pdf'), F('1_usato.pdf')]);
+    assert.deepStrictEqual([Array.from(e.eliminati), e.inUso, e.errori], [[F('2_eliminata.pdf')], 2, 0]);
+    assert.deepStrictEqual(p.via, [F('2_eliminata.pdf')]);
+  });
+  it('185: il nome del file non diventa codice nella pagina', () => {
+    const app = loadApp(); app.__set('state', { ...app.__get('state'), edificioAttivo: 1 });
+    const h = app.renderFileOrfani({ edId: 1, recenti: 0, file: [{ nome: '"><img src=x onerror=alert(1)>', size: 1, caricato: vecchio, motivo: 'nessuna scheda' }] });
+    assert.ok(!h.includes('<img'), h);
+    assert.ok(!app.renderFileOrfani({ edId: 2, recenti: 0, file: [{ nome: 'altro condominio', size: 1 }] }).includes('altro condominio'));
+  });
+  it('180: il backup manuale porta le impostazioni di ogni condominio e il ripristino le rimette firmate', async () => {
+    const imp = { millesimi: { attivo: true, aggiornatoDa: 'x', aggiornatoIl: 1 }, cassa: { minimo: 10, aggiornatoDa: 'x', aggiornatoIl: 1 } };
+    const p = finto({ 'buildings/1/impostazioni': Object.entries(imp).map(([id, v]) => ({ id, ...v })) }, {});
+    p.app._fb.getDocsFromServer = async (q) => ({ docs: q === 'buildings/1/impostazioni' ? Object.entries(imp).map(([id, v]) => ({ id, data: () => v })) : [] });
+    p.app.__set('state', { ...p.app.__get('state'), edifici: [{ id: 1, nome: 'Uno' }] });
+    const b = JSON.parse(JSON.stringify(await p.app.leggiImpostazioniBackup()));
+    assert.deepStrictEqual(b, { 1: { millesimi: { attivo: true }, cassa: { minimo: 10 } } });
+    const scritte = [];
+    Object.assign(p.app._fb, { auth: { currentUser: { uid: 'io' } }, serverTimestamp: () => 'TS' });
+    p.app.scriviImpostazione = async (ed, nome, dati) => { if (nome === 'cassa') throw new Error('no'); scritte.push([ed, nome, dati]); };
+    assert.strictEqual(await p.app.ripristinaImpostazioni({ ...b, 7: { cassa: { minimo: 1 } } }), 1);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(scritte)), [['1', 'millesimi', { attivo: true, aggiornatoDa: 'io', aggiornatoIl: 'TS' }]]);
   });
 });

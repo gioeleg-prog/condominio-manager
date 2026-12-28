@@ -565,7 +565,7 @@ function quoteCambiate(prima, dopo) {
 // La sequenza e la registrazione degli esiti sono in backupNotturno (backup.js).
 // Ripristino: scripts/restore-backup.js.
 // ═══════════════════════════════════════════════════════════════
-exports.dailyBackup = onSchedule({ schedule: '0 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB', secrets: [DRIVE_BACKUP] }, async () => {
+exports.dailyBackup = onSchedule({ schedule: '0 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1, concurrency: 1, secrets: [DRIVE_BACKUP] }, async () => {
   await backupNotturno(db, getStorage().bucket(), {
     pulisci: purgeOldClientErrors,
     copia: (body, giorno) => copiaSuDrive(DRIVE_BACKUP.value(), body, giorno),
@@ -573,8 +573,9 @@ exports.dailyBackup = onSchedule({ schedule: '0 3 * * *', timeZone: 'Europe/Rome
 });
 
 // Ogni notte alle 3:20 i file caricati (allegati) nuovi vanno sullo stesso Drive: vedi drive-file.js.
-// maxInstances 1: due copie insieme caricherebbero gli stessi file due volte.
-exports.copiaFile = onSchedule({ schedule: '20 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1, secrets: [DRIVE_BACKUP] }, async () => {
+// maxInstances e concurrency 1: due copie insieme caricherebbero gli stessi file due volte (la sola maxInstances
+// non basta: una stessa istanza accetta più richieste).
+exports.copiaFile = onSchedule({ schedule: '20 3 * * *', timeZone: 'Europe/Rome', region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1, concurrency: 1, secrets: [DRIVE_BACKUP] }, async () => {
   // Rete di sicurezza: i file dei documenti aperti o chiusi come dicono le schede. Un errore non ferma la copia.
   await allineaTutti(db, getStorage().bucket()).catch((e) => console.error('allineaTutti', e.message));
   await copiaFileNotturna(db, () => copiaFileSuDrive(DRIVE_BACKUP.value(), getStorage().bucket()));

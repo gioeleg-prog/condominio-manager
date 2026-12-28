@@ -36,7 +36,7 @@ window.addEventListener('error', (e) => reportClientError(e.message, e.error?.st
 window.addEventListener('unhandledrejection', (e) => reportClientError('Promise: ' + (e.reason?.message || e.reason), e.reason?.stack));
 
 // Dati del pannello, caricati solo su richiesta del superAdmin.
-const ops = { backup: undefined, file: undefined, avvisi: undefined, audit: null, errors: null, loading: '', auditFilter: 'all' };
+const ops = { backup: undefined, file: undefined, avvisi: undefined, audit: null, errors: null, orfani: null, loading: '', auditFilter: 'all' };
 
 async function opsLoad(what) {
   const fb = window._fb;
@@ -57,6 +57,8 @@ async function opsLoad(what) {
     } else if (what === 'errors') {
       const q = fb.query(fb.collection(fb.db, 'clientErrors'), fb.orderBy('at', 'desc'), fb.limit(100));
       ops.errors = (await fb.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() }));
+    } else if (what === 'orfani') {
+      ops.orfani = await cercaFileOrfani(state.edificioAttivo); // pulizia.js
     }
   } catch (e) {
     avvisa('Caricamento non riuscito: ' + (e.message || e));
@@ -217,6 +219,7 @@ function renderOpsSection() {
     <div class="card" style="margin-bottom:1rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">💾 Backup automatico</h4>${btn('backup', ops.backup === undefined ? 'Mostra esito' : 'Aggiorna')}</div>${backupHtml}${fileHtml}</div>
     <div class="card" style="margin-bottom:1rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">🔔 Avvisi automatici</h4><div style="display:flex;gap:.5rem;flex-wrap:wrap">${provaBtn}${btn('avvisi', ops.avvisi === undefined ? 'Mostra esito' : 'Aggiorna')}</div></div>${avvisiHtml}</div>
     <div class="card" style="margin-bottom:1rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">📜 Registro modifiche</h4>${btn('audit', ops.audit ? 'Aggiorna' : 'Mostra registro')}</div>${auditHtml}</div>
+    <div class="card" style="margin-bottom:1.5rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">🧹 File senza scheda</h4>${btn('orfani', ops.orfani ? 'Cerca di nuovo' : 'Cerca')}</div>${renderFileOrfani(ops.orfani)}</div>
     <div class="card" style="margin-bottom:1.5rem"><div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem"><h4 style="margin:0">🐞 Errori segnalati</h4>${btn('errors', ops.errors ? 'Aggiorna' : 'Mostra errori')}</div>${errHtml}</div>`;
 }
 
@@ -228,4 +231,5 @@ function bindOpsSection() {
   if (c) c.onclick = opsClearErrors;
   const p = document.getElementById('ops-prova-avvisi');
   if (p) p.onclick = opsProvaAvvisi;
+  bindFileOrfani();
 }

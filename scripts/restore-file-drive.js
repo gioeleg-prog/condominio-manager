@@ -2,6 +2,7 @@
 // Non sovrascrive mai un file presente. Senza --confirm mostra soltanto cosa farebbe.
 //
 //   node scripts/restore-file-drive.js --project=<id>                          (anteprima di tutti i mancanti)
+//   node scripts/restore-file-drive.js --project=<id> --solo-citati            (solo quelli che una scheda mostra)
 //   node scripts/restore-file-drive.js --project=<id> --filtro=123_fattura     (solo i percorsi che lo contengono)
 //   node scripts/restore-file-drive.js --project=<id> --filtro=… --confirm     (ripristino)
 //
@@ -10,8 +11,8 @@
 //
 // Se di un file esistono più versioni l'anteprima le elenca con data e codice: senza --versione quel file non
 // si ripristina, per non rimettere quella sbagliata.
-// Comprende i file cancellati dall'app negli ultimi 90 giorni: con --confirm usare --filtro, o tornano
-// tutti. Torna il file, non la riga che lo mostra: se è stata tolta anche quella, va ripresa dal backup
+// Comprende i file cancellati dall'app negli ultimi 90 giorni: con --confirm usare --solo-citati
+// (dopo un ripristino dei dati) o --filtro, altrimenti tornano tutti. Torna il file, non la riga che lo mostra: se è stata tolta anche quella, va ripresa dal backup
 // dei dati (scripts/restore-backup.js) oppure si riallega il file a mano.
 // Credenziali del Drive: dal segreto DRIVE_BACKUP del progetto, oppure --credenziali=<file.json>.
 const fs = require('fs');
@@ -21,10 +22,11 @@ const { adminDb, FieldValue, getStorage } = require('./lib/firebase-admin');
 const req = require('module').createRequire(path.join(__dirname, '..', 'functions', 'package.json'));
 const { ripristinaFile } = req('./drive-file');
 const { allineaFile } = req('./documenti');
+const { fileCitati } = req('./file-citati');
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.match(/^--([^=]+)(?:=(.*))?$/)).filter(Boolean).map((m) => [m[1], m[2] ?? true]));
 if (typeof args.project !== 'string' || !/^[a-z0-9-]+$/.test(args.project)) {
-  console.error('Uso: node scripts/restore-file-drive.js --project=<id> [--filtro=<testo>] [--credenziali=<file.json>] [--bucket=<nome>] [--confirm]');
+  console.error('Uso: node scripts/restore-file-drive.js --project=<id> [--filtro=<testo>] [--solo-citati] [--credenziali=<file.json>] [--bucket=<nome>] [--confirm]');
   process.exit(1);
 }
 function leggiCredenziali() {
@@ -46,7 +48,9 @@ function leggiCredenziali() {
     console.log(`Scaricato ${nome} in ${args['salva-in']}. Nell'app non è cambiato nulla.`);
     process.exit(0);
   }
-  const r = await ripristinaFile(leggiCredenziali(), bucket, { conferma, filtro, versione });
+  const soloPercorsi = args['solo-citati'] === true ? await fileCitati(db) : null;
+  const r = await ripristinaFile(leggiCredenziali(), bucket, { conferma, filtro, versione, soloPercorsi });
+  if (soloPercorsi) console.log(`File citati dalle schede: ${soloPercorsi.size}. Si guardano solo quelli.`);
   const elenca = (l) => l.forEach((x) => { console.log('  ' + x.nome); x.versioni.forEach((v) =>
     console.log(`    --versione=${v.versione}  copiata il ${new Date(v.copiataIl).toLocaleString('it-IT', { timeZone: 'Europe/Rome' })}, ${Math.ceil(v.size / 1024)} KB${v.sparitoIl ? ', non più nell\'app dal ' + v.sparitoIl : ''}`)); });
   console.log(`Copie sul Drive: ${r.copie}. File mancanti nell'app${filtro ? ` che contengono "${filtro}"` : ''}: ${r.mancanti.length}`);
